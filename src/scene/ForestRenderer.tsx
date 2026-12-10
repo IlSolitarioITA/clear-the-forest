@@ -5,6 +5,7 @@ import { getTreeAssets, windUniforms } from '../assets/treeGeometries';
 import { TOTAL_CHUNKS, TreeSpecies, TreeState } from '../config/constants';
 import { type ChunkSpeciesBuckets, type ForestData, getForestData } from '../engine/forestData';
 import { worldSim } from '../engine/worldSim';
+import { useGameStore } from '../store/gameStore';
 
 interface SpeciesPalette {
   barkDark: THREE.Color;
@@ -60,6 +61,7 @@ const _color = new THREE.Color();
 
 interface ChunkSpeciesPairProps {
   forest: ForestData;
+  forestRevision: number;
   chunkId: number;
   speciesId: TreeSpecies;
   indices: Int32Array;
@@ -74,6 +76,7 @@ interface ChunkSpeciesPairProps {
 
 function ChunkSpeciesPair({
   forest,
+  forestRevision,
   chunkId,
   speciesId,
   indices,
@@ -173,7 +176,7 @@ function ChunkSpeciesPair({
     return () => {
       registry.current[chunkId][speciesId] = { trunk: null, canopy: null, stump: null };
     };
-  }, [forest, chunkId, speciesId, indices, count, registry]);
+  }, [forest, forestRevision, chunkId, speciesId, indices, count, registry]);
 
   if (count === 0) return null;
 
@@ -206,50 +209,54 @@ function ChunkSpeciesPair({
 
 interface ForestChunkProps {
   forest: ForestData;
+  forestRevision: number;
   chunk: ChunkSpeciesBuckets;
   registry: React.MutableRefObject<ChunkRegistry>;
 }
 
-function ForestChunk({ forest, chunk, registry }: ForestChunkProps) {
+function ForestChunk({ forest, forestRevision, chunk, registry }: ForestChunkProps) {
   const assets = useMemo(() => getTreeAssets(), []);
 
   return (
     <group name={`forest-chunk-${chunk.cx}-${chunk.cz}`}>
       <ChunkSpeciesPair
         forest={forest}
+        forestRevision={forestRevision}
         chunkId={chunk.chunkId}
         speciesId={TreeSpecies.Pine}
         indices={chunk.pine}
         trunkGeo={assets.pine.trunk}
         canopyGeo={assets.pine.canopy}
         stumpGeo={assets.pine.stump}
-        barkMat={assets.barkMaterial}
+        barkMat={assets.pineBarkMaterial}
         canopyMat={assets.pineCanopyMaterial}
         stumpMat={assets.stumpAndLogMaterial}
         registry={registry}
       />
       <ChunkSpeciesPair
         forest={forest}
+        forestRevision={forestRevision}
         chunkId={chunk.chunkId}
         speciesId={TreeSpecies.Oak}
         indices={chunk.oak}
         trunkGeo={assets.oak.trunk}
         canopyGeo={assets.oak.canopy}
         stumpGeo={assets.oak.stump}
-        barkMat={assets.barkMaterial}
+        barkMat={assets.oakBarkMaterial}
         canopyMat={assets.oakCanopyMaterial}
         stumpMat={assets.stumpAndLogMaterial}
         registry={registry}
       />
       <ChunkSpeciesPair
         forest={forest}
+        forestRevision={forestRevision}
         chunkId={chunk.chunkId}
         speciesId={TreeSpecies.Redwood}
         indices={chunk.redwood}
         trunkGeo={assets.redwood.trunk}
         canopyGeo={assets.redwood.canopy}
         stumpGeo={assets.redwood.stump}
-        barkMat={assets.barkMaterial}
+        barkMat={assets.redwoodBarkMaterial}
         canopyMat={assets.redwoodCanopyMaterial}
         stumpMat={assets.stumpAndLogMaterial}
         registry={registry}
@@ -260,6 +267,7 @@ function ForestChunk({ forest, chunk, registry }: ForestChunkProps) {
 
 export function ForestRenderer() {
   const forest = useMemo(() => getForestData(), []);
+  const forestRevision = useGameStore((s) => s.forestRevision);
   const registryRef = useRef<ChunkRegistry>(
     Array.from({ length: TOTAL_CHUNKS }, () => [
       { trunk: null, canopy: null, stump: null },
@@ -335,7 +343,13 @@ export function ForestRenderer() {
   return (
     <group name="forest-10k-root">
       {forest.chunks.map((chunk) => (
-        <ForestChunk key={chunk.chunkId} forest={forest} chunk={chunk} registry={registryRef} />
+        <ForestChunk
+          key={chunk.chunkId}
+          forest={forest}
+          forestRevision={forestRevision}
+          chunk={chunk}
+          registry={registryRef}
+        />
       ))}
     </group>
   );

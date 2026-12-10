@@ -6,7 +6,9 @@ import {
   Bot,
   Camera,
   Coins,
+  Flame,
   Gauge,
+  Home,
   Save,
   Settings,
   ShieldCheck,
@@ -42,12 +44,15 @@ const UPGRADE_KEYS: readonly UpgradeKey[] = [
 ];
 
 export function GameHUD() {
+  const appScreen = useGameStore((s) => s.appScreen);
   const money = useGameStore((s) => s.money);
   const carriedCount = useGameStore((s) => s.carriedLogs.length);
   const shoulderCapacity = useGameStore((s) => s.shoulderCapacity);
   const carryLevel = useGameStore((s) => s.carryLevel);
   const toolTier = useGameStore((s) => s.toolTier);
   const unlockedToolTier = useGameStore((s) => s.unlockedToolTier);
+  const toolHeat = useGameStore((s) => s.toolHeat);
+  const toolOverheated = useGameStore((s) => s.toolOverheated);
   const speedLevel = useGameStore((s) => s.speedLevel);
   const valueLevel = useGameStore((s) => s.valueLevel);
   const harvesterLevel = useGameStore((s) => s.harvesterLevel);
@@ -71,6 +76,7 @@ export function GameHUD() {
   const setLegalModalOpen = useGameStore((s) => s.setLegalModalOpen);
   const toggleAudioMuted = useGameStore((s) => s.toggleAudioMuted);
   const saveGame = useGameStore((s) => s.saveGame);
+  const returnToHome = useGameStore((s) => s.returnToHome);
 
   const [earnToast, setEarnToast] = useState<number | null>(null);
   const [savedToast, setSavedToast] = useState(false);
@@ -78,14 +84,18 @@ export function GameHUD() {
   // Auto-save every 20 seconds + immediate save on tab hide / page reload (F5)
   useEffect(() => {
     const id = window.setInterval(() => {
-      useGameStore.getState().saveGame();
+      if (useGameStore.getState().appScreen === 'playing') {
+        useGameStore.getState().saveGame();
+      }
     }, 20_000);
 
     const onBeforeUnload = () => {
-      useGameStore.getState().saveGame();
+      if (useGameStore.getState().appScreen === 'playing') {
+        useGameStore.getState().saveGame();
+      }
     };
     const onVisibilityChange = () => {
-      if (document.hidden) {
+      if (document.hidden && useGameStore.getState().appScreen === 'playing') {
         useGameStore.getState().saveGame();
       }
     };
@@ -139,6 +149,8 @@ export function GameHUD() {
   const targetHpPct =
     targetTree && targetTree.maxHp > 0 ? Math.max(0, (targetTree.hp / targetTree.maxHp) * 100) : 0;
   const targetValue = targetTree ? getEffectiveWoodValue(targetTree.species, valueLevel) : 0;
+
+  if (appScreen !== 'playing') return null;
 
   return (
     <div className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between p-4">
@@ -265,6 +277,16 @@ export function GameHUD() {
             >
               <Save className="h-4 w-4 text-sky-400" />
               <span className="hidden sm:inline">{savedToast ? 'Salvato!' : 'Salva Ora'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={returnToHome}
+              className="flex cursor-pointer items-center gap-1.5 rounded-xl border border-white/15 bg-slate-950/75 px-2.5 py-2 text-xs font-semibold text-slate-200 shadow-lg backdrop-blur-md transition hover:border-emerald-400/40 hover:bg-slate-900 active:scale-[0.98]"
+              title="Salva e Torna alla Home Page"
+            >
+              <Home className="h-4 w-4 text-emerald-400" />
+              <span className="hidden lg:inline">Home</span>
             </button>
 
             <button
@@ -428,6 +450,34 @@ export function GameHUD() {
                 <span className="font-mono text-[11px] text-emerald-300">
                   {currentTool.damage} dmg
                 </span>
+                {currentTool.isChainsaw && (toolHeat > 0.02 || toolOverheated) && (
+                  <div className="ml-2 flex items-center gap-1.5 border-l border-white/15 pl-2">
+                    <Flame
+                      className={`h-3.5 w-3.5 ${
+                        toolOverheated
+                          ? 'animate-pulse text-rose-400'
+                          : toolHeat > 0.72
+                            ? 'text-amber-400'
+                            : 'text-orange-300'
+                      }`}
+                    />
+                    <div className="h-1.5 w-16 overflow-hidden rounded-full bg-slate-800">
+                      <div
+                        className={`h-full transition-[width] duration-75 ${
+                          toolOverheated
+                            ? 'bg-rose-500'
+                            : toolHeat > 0.72
+                              ? 'bg-amber-400'
+                              : 'bg-orange-400'
+                        }`}
+                        style={{ width: `${Math.round(toolHeat * 100)}%` }}
+                      />
+                    </div>
+                    {toolOverheated && (
+                      <span className="text-[10px] font-bold text-rose-400">SURRISCALDATA</span>
+                    )}
+                  </div>
+                )}
               </>
             )}
           </div>

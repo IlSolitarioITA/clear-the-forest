@@ -213,7 +213,7 @@ export function ForestHarvester() {
 
       // Sync playerPos with harvester so shadows & dropoff triggers follow smoothly
       worldSim.playerPos.copy(worldSim.harvesterPos);
-      audioEngine.updateHarvesterEngine(true, throttle);
+      audioEngine.updateHarvesterEngine(true, throttle, Math.abs(turn) > 0.05);
 
       // Auto-Cut nearby living trees in front of the Harvester felling head!
       const headWorldX = worldSim.harvesterPos.x + sinY * 4.2;
@@ -238,7 +238,7 @@ export function ForestHarvester() {
               }
             }
           }
-          audioEngine.playChainsawCut(5);
+          audioEngine.playHarvesterCut();
         }
       }
 

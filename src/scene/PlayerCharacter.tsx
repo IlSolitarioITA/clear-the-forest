@@ -11,7 +11,11 @@ import {
   SAWMILL_INTAKE_POS,
   TreeSpecies,
 } from '../config/constants';
-import { getSpeedMultiplier, getToolSpec } from '../config/upgrades';
+import {
+  computeEffectiveCutDamage,
+  getSpeedMultiplier,
+  getToolSpec,
+} from '../config/upgrades';
 import { audioEngine } from '../engine/audioEngine';
 import { resolvePlayerCollisions } from '../engine/collisionSystem';
 import { damageTree, getForestData, queryTreesInRadius } from '../engine/forestData';
@@ -85,6 +89,10 @@ export function PlayerCharacter() {
   const lastTargetKeyRef = useRef<string>('');
   const lastNearKioskRef = useRef(false);
   const lastNearHarvesterRef = useRef(false);
+  const toolHeatRef = useRef(0);
+  const toolOverheatedRef = useRef(false);
+  const lastSyncedHeatRef = useRef(-1);
+  const lastSyncedOverheatRef = useRef(false);
 
   // Shared matte PBR materials for the stylized lumberjack & evolved tools
   const mats = useMemo(
@@ -431,6 +439,7 @@ export function PlayerCharacter() {
       keys.clear();
       mouseDownLeftRef.current = false;
       mouseDownRightRef.current = false;
+      audioEngine.updateChainsawAudio(false, false, false, false, 1);
       if (bodyMeshGroupRef.current) bodyMeshGroupRef.current.visible = false;
       if (fpToolGroupRef.current) fpToolGroupRef.current.visible = false;
       if (shoulderLogsRef.current) shoulderLogsRef.current.visible = false;
@@ -519,18 +528,23 @@ export function PlayerCharacter() {
       _nearbyBuf
     );
 
-    // 3. Jump & terrain height anchoring
+    // 3. Jump & terrain height anchoring + jump/land audio
     if (keys.has('Space') && groundedRef.current && !modalOpen) {
       velYRef.current = JUMP_VELOCITY;
       groundedRef.current = false;
+      audioEngine.playJump();
     }
 
+    const wasGrounded = groundedRef.current;
     velYRef.current -= GRAVITY * dt;
     worldSim.playerPos.y += velYRef.current * dt;
 
     const groundY = getTerrainHeight(worldSim.playerPos.x, worldSim.playerPos.z);
     if (worldSim.playerPos.y <= groundY) {
       worldSim.playerPos.y = groundY;
+      if (!wasGrounded && velYRef.current < -3.5) {
+        audioEngine.playLand();
+      }
       velYRef.current = 0;
       groundedRef.current = true;
     }
@@ -573,27 +587,65 @@ export function PlayerCharacter() {
       }
     }
 
-    // 5. Chopping / Chainsawing action using live tool.damage & tool.cooldown
+    // 5. Chopping / Chainsawing with Wood Hardness Resistance & Chainsaw Overheat
     chopCooldownRef.current = Math.max(0, chopCooldownRef.current - dt);
     swingAnimRef.current = Math.max(0, swingAnimRef.current - dt * 3.4);
 
     const wantsChop = (mouseDownLeftRef.current || keys.has('KeyF')) && !modalOpen;
-    if (wantsChop && chopCooldownRef.current <= 0) {
+
+    // Passive cooling for chainsaws (faster when idle, mandatory until < 35% when overheated)
+    if (tool.isChainsaw) {
+      const coolingMult = toolOverheatedRef.current ? 0.85 : wantsChop ? 0.18 : 1.0;
+      toolHeatRef.current = Math.max(0, toolHeatRef.current - tool.coolRate * coolingMult * dt);
+      if (toolOverheatedRef.current && toolHeatRef.current <= 0.35) {
+        toolOverheatedRef.current = false;
+      }
+    } else {
+      toolHeatRef.current = 0;
+      toolOverheatedRef.current = false;
+    }
+
+    // Continuous 2-stroke chainsaw audio modulation (idle / rev / loaded / overheated)
+    audioEngine.updateChainsawAudio(
+      tool.isChainsaw && !modalOpen,
+      wantsChop && !toolOverheatedRef.current,
+      wantsChop && bestIdx >= 0 && !toolOverheatedRef.current,
+      toolOverheatedRef.current,
+      tool.tier
+    );
+
+    if (wantsChop && chopCooldownRef.current <= 0 && !toolOverheatedRef.current) {
       chopCooldownRef.current = tool.cooldown;
       swingAnimRef.current = 1.0;
 
       if (bestIdx >= 0) {
+        const sp = forest.species[bestIdx] as TreeSpecies;
+        const { damage: effDmg, resistanceRatio } = computeEffectiveCutDamage(
+          tool,
+          sp,
+          toolHeatRef.current
+        );
+
         if (tool.isChainsaw) {
           audioEngine.playChainsawCut(tool.tier);
+          // Hardwood above tool's pierce builds heat faster
+          const heatGain = tool.heatPerCut * Math.max(0.85, Math.min(1.65, resistanceRatio));
+          toolHeatRef.current = Math.min(1, toolHeatRef.current + heatGain);
+          if (toolHeatRef.current >= 1) {
+            toolOverheatedRef.current = true;
+            audioEngine.playOverheatHiss();
+            audioEngine.playWarningBeep();
+          }
         } else {
           audioEngine.playAxeChop();
         }
+
         const dx = forest.posX[bestIdx] - worldSim.playerPos.x;
         const dz = forest.posZ[bestIdx] - worldSim.playerPos.z;
         if (!isFirstPerson) {
           worldSim.playerYaw = Math.atan2(dx, dz);
         }
-        const res = damageTree(forest, bestIdx, tool.damage, dx, dz);
+        const res = damageTree(forest, bestIdx, effDmg, dx, dz);
         if (res) {
           if (res.felled) {
             lastTargetKeyRef.current = '';
@@ -609,6 +661,17 @@ export function PlayerCharacter() {
           }
         }
       }
+    }
+
+    // Quantized heat sync to HUD (only triggers React update every 5% change or overheat flip)
+    const quantizedHeat = Math.round(toolHeatRef.current * 20) / 20;
+    if (
+      quantizedHeat !== lastSyncedHeatRef.current ||
+      toolOverheatedRef.current !== lastSyncedOverheatRef.current
+    ) {
+      lastSyncedHeatRef.current = quantizedHeat;
+      lastSyncedOverheatRef.current = toolOverheatedRef.current;
+      store.setToolHeatState(quantizedHeat, toolOverheatedRef.current);
     }
 
     // 6. Sawmill Drop-Off Zone unloading (scales speed slightly for larger stacks)

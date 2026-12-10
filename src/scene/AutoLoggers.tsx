@@ -11,6 +11,7 @@ import {
   TreeState,
 } from '../config/constants';
 import { MAX_DRONES } from '../config/upgrades';
+import { audioEngine } from '../engine/audioEngine';
 import { damageTree, getForestData, type ForestData } from '../engine/forestData';
 import { getTerrainHeight } from '../engine/terrainMath';
 import { spawnFlyingLog } from '../engine/worldSim';
@@ -173,6 +174,7 @@ export function AutoLoggers() {
             a.chopTimer = DRONE_CHOP_INTERVAL;
             const res = damageTree(forest, a.targetTreeIdx, DRONE_DAMAGE, tx - a.x, tz - a.z);
             if (res && res.felled) {
+              audioEngine.playDroneCutPulse();
               a.carriedSpecies = res.species;
               a.targetTreeIdx = -1;
               a.phase = 'returning';

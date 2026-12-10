@@ -14,16 +14,20 @@ import {
 import { audioEngine } from '../engine/audioEngine';
 import {
   applyFelledBitmaskToForest,
-  clearSaveFromStorage,
-  exportSaveAsJson,
-  importSaveFromJsonText,
-  readBackupFromIndexedDB,
-  readSaveFromStorage,
+  deleteSlotFromStorage,
+  exportSlotPayloadAsJson,
+  importJsonIntoSlot,
+  listSaveSlots,
+  migrateLegacySaveIfNeeded,
+  readSlotFromStorage,
   type SavedGraphics,
-  writeSaveToStorage,
+  type SaveSlotSummary,
+  writeSlotToStorage,
 } from '../engine/saveSystem';
+import { worldSim } from '../engine/worldSim';
 
 export type GraphicsSettings = SavedGraphics;
+export type AppScreen = 'home' | 'playing';
 
 export interface TargetTreeInfo {
   treeIdx: number;
@@ -32,37 +36,44 @@ export interface TargetTreeInfo {
   maxHp: number;
 }
 
-// Hydrate initial state synchronously from validated localStorage BEFORE ForestRenderer mounts
-const initialSave = typeof window !== 'undefined' ? readSaveFromStorage() : null;
-const initialFelledCount = initialSave ? applyFelledBitmaskToForest(initialSave.felledBitmask) : 0;
+const DEFAULT_GRAPHICS: GraphicsSettings = {
+  renderScale: 1.0,
+  shadowQuality: 'high' as ShadowQuality,
+  aoEnabled: true,
+  fogDistance: 360,
+};
 
-const bootVolume = initialSave ? initialSave.audioVolume : 0.65;
-const bootMuted = initialSave ? initialSave.audioMuted : false;
+if (typeof window !== 'undefined') {
+  migrateLegacySaveIfNeeded();
+}
 
-audioEngine.setVolume(bootVolume);
-audioEngine.setMuted(bootMuted);
-
-// If localStorage was empty, asynchronously check IndexedDB backup mirror and recover if present
-if (typeof window !== 'undefined' && !initialSave) {
-  void readBackupFromIndexedDB().then((backup) => {
-    if (backup) {
-      try {
-        localStorage.setItem('clear-the-forest-save-v2', JSON.stringify(backup));
-        window.location.reload();
-      } catch {
-        // Ignore if storage is disabled
-      }
-    }
-  });
+function resetDynamicWorldPools() {
+  worldSim.playerPos.set(0, 0, 12);
+  worldSim.playerYaw = Math.PI;
+  worldSim.harvesterPos.set(-11.5, 0, 11.5);
+  worldSim.harvesterYaw = 0.45;
+  worldSim.felledQueue.length = 0;
+  worldSim.shakingTrees.clear();
+  for (const f of worldSim.fallingTrees) f.active = false;
+  for (const g of worldSim.groundLogs) g.active = false;
+  for (const fl of worldSim.flyingLogs) fl.active = false;
+  for (const lp of worldSim.leafParticles) lp.active = false;
 }
 
 interface GameState {
+  appScreen: AppScreen;
+  activeSlotId: number;
+  saveSlots: SaveSlotSummary[];
+  forestRevision: number;
+
   money: number;
   carriedLogs: TreeSpecies[];
   carryLevel: number;
   shoulderCapacity: number;
   toolTier: number;
   unlockedToolTier: number;
+  toolHeat: number; // 0..1 quantized for HUD bar
+  toolOverheated: boolean;
   speedLevel: number;
   valueLevel: number;
   harvesterLevel: number;
@@ -87,12 +98,21 @@ interface GameState {
   lastEarned: { amount: number; id: number } | null;
   graphics: GraphicsSettings;
 
+  refreshSaveSlots: () => void;
+  loadSlot: (slotId: number) => void;
+  startNewGameInSlot: (slotId: number) => void;
+  deleteSlot: (slotId: number) => void;
+  exportSlot: (slotId: number) => void;
+  importIntoSlot: (slotId: number, jsonText: string) => { ok: boolean; error?: string };
+  returnToHome: () => void;
+
   setSettingsOpen: (open: boolean) => void;
   setUpgradeModalOpen: (open: boolean) => void;
   setLegalModalOpen: (open: boolean) => void;
   setNearUpgradeKiosk: (near: boolean) => void;
   setNearHarvester: (near: boolean) => void;
   setInHarvester: (driving: boolean) => void;
+  setToolHeatState: (heat: number, overheated: boolean) => void;
   updateGraphics: (partial: Partial<GraphicsSettings>) => void;
   setFps: (fps: number) => void;
   setCameraMode: (mode: CameraMode) => void;
@@ -120,6 +140,7 @@ let earnCounter = 0;
 
 function extractSaveFields(s: GameState) {
   return {
+    felledCount: s.felledCount,
     money: s.money,
     carryLevel: s.carryLevel,
     toolTier: s.toolTier,
@@ -137,25 +158,32 @@ function extractSaveFields(s: GameState) {
 }
 
 export const useGameStore = create<GameState>((set, get) => ({
-  money: initialSave ? initialSave.money : 0,
-  carriedLogs: initialSave ? initialSave.carriedLogs : [],
-  carryLevel: initialSave ? initialSave.carryLevel : 0,
-  shoulderCapacity: CARRY_CAPACITY_LEVELS[initialSave ? initialSave.carryLevel : 0],
-  toolTier: initialSave ? initialSave.toolTier : 1,
-  unlockedToolTier: initialSave ? initialSave.unlockedToolTier : 1,
-  speedLevel: initialSave ? initialSave.speedLevel : 0,
-  valueLevel: initialSave ? initialSave.valueLevel : 0,
-  harvesterLevel: initialSave ? initialSave.harvesterLevel : 0,
-  harvesterCargo: initialSave ? initialSave.harvesterCargo : [],
+  appScreen: 'home',
+  activeSlotId: 0,
+  saveSlots: typeof window !== 'undefined' ? listSaveSlots() : [],
+  forestRevision: 0,
+
+  money: 0,
+  carriedLogs: [],
+  carryLevel: 0,
+  shoulderCapacity: CARRY_CAPACITY_LEVELS[0],
+  toolTier: 1,
+  unlockedToolTier: 1,
+  toolHeat: 0,
+  toolOverheated: false,
+  speedLevel: 0,
+  valueLevel: 0,
+  harvesterLevel: 0,
+  harvesterCargo: [],
   inHarvester: false,
   nearHarvester: false,
-  droneCount: initialSave ? initialSave.droneCount : 0,
-  felledCount: initialFelledCount,
+  droneCount: 0,
+  felledCount: 0,
   totalTrees: TOTAL_TREES,
   fps: 60,
-  audioVolume: bootVolume,
-  audioMuted: bootMuted,
-  lastSavedAt: initialSave ? initialSave.savedAt : null,
+  audioVolume: 0.65,
+  audioMuted: false,
+  lastSavedAt: null,
   storageWarning: null,
   settingsOpen: false,
   upgradeModalOpen: false,
@@ -165,14 +193,128 @@ export const useGameStore = create<GameState>((set, get) => ({
   pointerLocked: false,
   targetTree: null,
   lastEarned: null,
-  graphics: initialSave
-    ? initialSave.graphics
-    : {
-        renderScale: 1.0,
-        shadowQuality: 'high' as ShadowQuality,
-        aoEnabled: true,
-        fogDistance: 360,
-      },
+  graphics: DEFAULT_GRAPHICS,
+
+  refreshSaveSlots: () => set({ saveSlots: listSaveSlots() }),
+
+  loadSlot: (slotId) => {
+    audioEngine.unlock();
+    const data = readSlotFromStorage(slotId);
+    if (!data) {
+      get().startNewGameInSlot(slotId);
+      return;
+    }
+
+    resetDynamicWorldPools();
+    const felled = applyFelledBitmaskToForest(data.felledBitmask);
+    audioEngine.setVolume(data.audioVolume);
+    audioEngine.setMuted(data.audioMuted);
+
+    set((s) => ({
+      appScreen: 'playing',
+      activeSlotId: slotId,
+      forestRevision: s.forestRevision + 1,
+      money: data.money,
+      carriedLogs: data.carriedLogs,
+      carryLevel: data.carryLevel,
+      shoulderCapacity: CARRY_CAPACITY_LEVELS[data.carryLevel],
+      toolTier: data.toolTier,
+      unlockedToolTier: data.unlockedToolTier,
+      toolHeat: 0,
+      toolOverheated: false,
+      speedLevel: data.speedLevel,
+      valueLevel: data.valueLevel,
+      harvesterLevel: data.harvesterLevel,
+      harvesterCargo: data.harvesterCargo,
+      inHarvester: false,
+      nearHarvester: false,
+      droneCount: data.droneCount,
+      felledCount: felled,
+      audioVolume: data.audioVolume,
+      audioMuted: data.audioMuted,
+      lastSavedAt: data.savedAt,
+      graphics: data.graphics,
+      settingsOpen: false,
+      upgradeModalOpen: false,
+      legalModalOpen: false,
+      targetTree: null,
+      cameraMode: 'third',
+    }));
+  },
+
+  startNewGameInSlot: (slotId) => {
+    audioEngine.unlock();
+    resetDynamicWorldPools();
+    applyFelledBitmaskToForest('');
+
+    set((s) => ({
+      appScreen: 'playing',
+      activeSlotId: slotId,
+      forestRevision: s.forestRevision + 1,
+      money: 0,
+      carriedLogs: [],
+      carryLevel: 0,
+      shoulderCapacity: CARRY_CAPACITY_LEVELS[0],
+      toolTier: 1,
+      unlockedToolTier: 1,
+      toolHeat: 0,
+      toolOverheated: false,
+      speedLevel: 0,
+      valueLevel: 0,
+      harvesterLevel: 0,
+      harvesterCargo: [],
+      inHarvester: false,
+      nearHarvester: false,
+      droneCount: 0,
+      felledCount: 0,
+      lastSavedAt: Date.now(),
+      settingsOpen: false,
+      upgradeModalOpen: false,
+      legalModalOpen: false,
+      targetTree: null,
+      cameraMode: 'third',
+    }));
+    get().saveGame();
+  },
+
+  deleteSlot: (slotId) => {
+    deleteSlotFromStorage(slotId);
+    set({ saveSlots: listSaveSlots() });
+  },
+
+  exportSlot: (slotId) => {
+    const data = readSlotFromStorage(slotId);
+    if (data) {
+      exportSlotPayloadAsJson(slotId, data);
+    }
+  },
+
+  importIntoSlot: (slotId, jsonText) => {
+    const res = importJsonIntoSlot(slotId, jsonText);
+    if (!res.ok) return { ok: false, error: res.error };
+    set({ saveSlots: listSaveSlots() });
+    return { ok: true };
+  },
+
+  returnToHome: () => {
+    if (get().appScreen === 'playing') {
+      get().saveGame();
+    }
+    if (document.pointerLockElement) {
+      document.exitPointerLock?.();
+    }
+    audioEngine.updateHarvesterEngine(false, 0, false);
+    audioEngine.updateChainsawAudio(false, false, false, false, 1);
+    set({
+      appScreen: 'home',
+      inHarvester: false,
+      settingsOpen: false,
+      upgradeModalOpen: false,
+      legalModalOpen: false,
+      targetTree: null,
+      saveSlots: listSaveSlots(),
+    });
+  },
 
   setSettingsOpen: (open) => {
     if (open && document.pointerLockElement) {
@@ -209,11 +351,12 @@ export const useGameStore = create<GameState>((set, get) => ({
     }
     set({ inHarvester, ...(inHarvester ? { targetTree: null } : {}) });
   },
+  setToolHeatState: (toolHeat, toolOverheated) => set({ toolHeat, toolOverheated }),
   updateGraphics: (partial) => {
     set((state) => ({
       graphics: { ...state.graphics, ...partial },
     }));
-    get().saveGame();
+    if (get().appScreen === 'playing') get().saveGame();
   },
   setFps: (fps) => set({ fps }),
   setCameraMode: (cameraMode) => set({ cameraMode }),
@@ -228,14 +371,14 @@ export const useGameStore = create<GameState>((set, get) => ({
     audioEngine.unlock();
     audioEngine.setVolume(v);
     set({ audioVolume: v });
-    get().saveGame();
+    if (get().appScreen === 'playing') get().saveGame();
   },
   toggleAudioMuted: () => {
     const next = !get().audioMuted;
     audioEngine.unlock();
     audioEngine.setMuted(next);
     set({ audioMuted: next });
-    get().saveGame();
+    if (get().appScreen === 'playing') get().saveGame();
   },
   dismissStorageWarning: () => set({ storageWarning: null }),
   addMoney: (amount) => {
@@ -252,13 +395,21 @@ export const useGameStore = create<GameState>((set, get) => ({
     })),
   pushCarriedLog: (species) => {
     const state = get();
-    if (state.carriedLogs.length >= state.shoulderCapacity) return false;
+    if (state.carriedLogs.length >= state.shoulderCapacity) {
+      return false;
+    }
+    audioEngine.playLogPickup();
+    const nextLen = state.carriedLogs.length + 1;
+    if (nextLen >= state.shoulderCapacity) {
+      audioEngine.playWarningBeep();
+    }
     set({ carriedLogs: [...state.carriedLogs, species] });
     return true;
   },
   popCarriedLog: () => {
     const state = get();
     if (state.carriedLogs.length === 0) return null;
+    audioEngine.playLogOffload();
     const popped = state.carriedLogs[state.carriedLogs.length - 1];
     set({ carriedLogs: state.carriedLogs.slice(0, -1) });
     return popped;
@@ -274,6 +425,7 @@ export const useGameStore = create<GameState>((set, get) => ({
   popHarvesterLog: () => {
     const state = get();
     if (state.harvesterCargo.length === 0) return null;
+    audioEngine.playLogOffload();
     const popped = state.harvesterCargo[state.harvesterCargo.length - 1];
     set({ harvesterCargo: state.harvesterCargo.slice(0, -1) });
     return popped;
@@ -303,6 +455,8 @@ export const useGameStore = create<GameState>((set, get) => ({
         money: s.money - cost,
         unlockedToolTier: nextTier,
         toolTier: nextTier,
+        toolHeat: 0,
+        toolOverheated: false,
       });
     } else if (key === 'speed') {
       set({
@@ -333,33 +487,34 @@ export const useGameStore = create<GameState>((set, get) => ({
   equipToolTier: (tier) => {
     const s = get();
     if (tier >= 1 && tier <= s.unlockedToolTier) {
-      set({ toolTier: tier });
+      set({ toolTier: tier, toolHeat: 0, toolOverheated: false });
       get().saveGame();
     }
   },
   saveGame: () => {
     const s = get();
-    const res = writeSaveToStorage(extractSaveFields(s));
+    const res = writeSlotToStorage(s.activeSlotId, extractSaveFields(s));
     if (res.ok) {
-      set({ lastSavedAt: Date.now(), storageWarning: null });
+      set({ lastSavedAt: Date.now(), storageWarning: null, saveSlots: listSaveSlots() });
     } else if (res.error) {
       set({ storageWarning: res.error });
     }
     return res.ok;
   },
   exportSave: () => {
-    exportSaveAsJson(extractSaveFields(get()));
+    const s = get();
+    s.saveGame();
+    s.exportSlot(s.activeSlotId);
   },
   importSaveJson: (jsonText) => {
-    const res = importSaveFromJsonText(jsonText);
-    if (!res.ok) {
-      return { ok: false, error: res.error };
-    }
-    window.location.reload();
+    const s = get();
+    const res = s.importIntoSlot(s.activeSlotId, jsonText);
+    if (!res.ok) return res;
+    s.loadSlot(s.activeSlotId);
     return { ok: true };
   },
   resetGame: () => {
-    clearSaveFromStorage();
-    window.location.reload();
+    const s = get();
+    s.startNewGameInSlot(s.activeSlotId);
   },
 }));

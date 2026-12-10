@@ -1,17 +1,28 @@
 /**
- * Procedural Web Audio API sound engine for Clear the Forest.
- * Zero external audio assets required; unlocks automatically on first user gesture.
+ * Complete Procedural Web Audio API sound engine for Clear the Forest.
+ * Covers ambient wind, 2-stroke chainsaw (idle/rev/load/overheat),
+ * Harvester diesel & track clatter, axe chops, log pickup/offload, jump/land,
+ * drone cuts, tree falls, coins, upgrades, and subtle UI alerts.
  */
 class AudioEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
   private windGain: GainNode | null = null;
   private windFilter: BiquadFilterNode | null = null;
+
+  // Continuous Harvester diesel + track clatter
   private engineOsc: OscillatorNode | null = null;
   private engineGain: GainNode | null = null;
   private engineFilter: BiquadFilterNode | null = null;
-  private noiseBuffer: AudioBuffer | null = null;
+  private trackOsc: OscillatorNode | null = null;
+  private trackGain: GainNode | null = null;
 
+  // Continuous 2-stroke Chainsaw engine (idle -> rev -> loaded cut)
+  private sawOsc: OscillatorNode | null = null;
+  private sawFilter: BiquadFilterNode | null = null;
+  private sawGain: GainNode | null = null;
+
+  private noiseBuffer: AudioBuffer | null = null;
   private volume = 0.65;
   private muted = false;
   private unlocked = false;
@@ -38,7 +49,7 @@ class AudioEngine {
       master.connect(ctx.destination);
       this.masterGain = master;
 
-      // Create reusable 2-second white/brown noise buffer
+      // 2-second reusable brown-tinted noise buffer
       const length = ctx.sampleRate * 2;
       const buf = ctx.createBuffer(1, length, ctx.sampleRate);
       const data = buf.getChannelData(0);
@@ -50,7 +61,7 @@ class AudioEngine {
       }
       this.noiseBuffer = buf;
 
-      // Gentle ambient forest wind loop
+      // 1. Ambient forest wind loop
       const windSrc = ctx.createBufferSource();
       windSrc.buffer = buf;
       windSrc.loop = true;
@@ -61,7 +72,7 @@ class AudioEngine {
       windFilter.Q.value = 0.85;
 
       const windGain = ctx.createGain();
-      windGain.gain.value = 0.09;
+      windGain.gain.value = 0.085;
 
       windSrc.connect(windFilter);
       windFilter.connect(windGain);
@@ -71,10 +82,10 @@ class AudioEngine {
       this.windFilter = windFilter;
       this.windGain = windGain;
 
-      // Continuous Harvester diesel engine oscillator (muted until driving)
+      // 2. Harvester diesel engine + caterpillar track clatter
       const engOsc = ctx.createOscillator();
       engOsc.type = 'sawtooth';
-      engOsc.frequency.value = 46;
+      engOsc.frequency.value = 44;
 
       const engFilter = ctx.createBiquadFilter();
       engFilter.type = 'lowpass';
@@ -91,6 +102,48 @@ class AudioEngine {
       this.engineOsc = engOsc;
       this.engineFilter = engFilter;
       this.engineGain = engGain;
+
+      const trackOsc = ctx.createOscillator();
+      trackOsc.type = 'square';
+      trackOsc.frequency.value = 24;
+
+      const trackFilter = ctx.createBiquadFilter();
+      trackFilter.type = 'bandpass';
+      trackFilter.frequency.value = 180;
+      trackFilter.Q.value = 2.0;
+
+      const trackGain = ctx.createGain();
+      trackGain.gain.value = 0.0001;
+
+      trackOsc.connect(trackFilter);
+      trackFilter.connect(trackGain);
+      trackGain.connect(master);
+      trackOsc.start();
+
+      this.trackOsc = trackOsc;
+      this.trackGain = trackGain;
+
+      // 3. Continuous 2-stroke Chainsaw engine (idle -> rev -> loaded)
+      const sawOsc = ctx.createOscillator();
+      sawOsc.type = 'sawtooth';
+      sawOsc.frequency.value = 54;
+
+      const sawFilter = ctx.createBiquadFilter();
+      sawFilter.type = 'bandpass';
+      sawFilter.frequency.value = 420;
+      sawFilter.Q.value = 1.4;
+
+      const sawGain = ctx.createGain();
+      sawGain.gain.value = 0.0001;
+
+      sawOsc.connect(sawFilter);
+      sawFilter.connect(sawGain);
+      sawGain.connect(master);
+      sawOsc.start();
+
+      this.sawOsc = sawOsc;
+      this.sawFilter = sawFilter;
+      this.sawGain = sawGain;
 
       this.unlocked = true;
     } catch {
@@ -126,24 +179,61 @@ class AudioEngine {
     this.windFilter.frequency.setTargetAtTime(freq, this.ctx.currentTime, 0.2);
   }
 
-  public updateHarvesterEngine(active: boolean, throttle: number): void {
+  public updateChainsawAudio(
+    equipped: boolean,
+    revving: boolean,
+    loaded: boolean,
+    overheated: boolean,
+    tier: number
+  ): void {
+    if (!this.ctx || !this.sawOsc || !this.sawFilter || !this.sawGain) return;
+    const now = this.ctx.currentTime;
+
+    if (!equipped || this.muted || overheated) {
+      this.sawGain.gain.setTargetAtTime(0.0001, now, 0.06);
+      return;
+    }
+
+    const tierOffset = (tier - 3) * 14;
+    if (revving) {
+      const targetFreq = (loaded ? 96 : 126) + tierOffset;
+      const targetFilter = (loaded ? 620 : 880) + tierOffset * 8;
+      const targetGain = loaded ? 0.11 : 0.075;
+      this.sawOsc.frequency.setTargetAtTime(targetFreq, now, 0.05);
+      this.sawFilter.frequency.setTargetAtTime(targetFilter, now, 0.05);
+      this.sawGain.gain.setTargetAtTime(targetGain, now, 0.04);
+    } else {
+      // Quiet 2-stroke idle purr when chainsaw is held at rest
+      this.sawOsc.frequency.setTargetAtTime(48 + tierOffset * 0.4, now, 0.08);
+      this.sawFilter.frequency.setTargetAtTime(260, now, 0.08);
+      this.sawGain.gain.setTargetAtTime(0.018, now, 0.08);
+    }
+  }
+
+  public updateHarvesterEngine(active: boolean, throttle: number, turning = false): void {
     if (!this.ctx || !this.engineGain || !this.engineOsc || !this.engineFilter) return;
     const now = this.ctx.currentTime;
     if (!active || this.muted) {
       this.engineGain.gain.setTargetAtTime(0.0001, now, 0.08);
+      if (this.trackGain) this.trackGain.gain.setTargetAtTime(0.0001, now, 0.08);
       return;
     }
     const clamped = Math.max(0, Math.min(1.5, throttle));
-    this.engineGain.gain.setTargetAtTime(0.09 + clamped * 0.05, now, 0.08);
-    this.engineOsc.frequency.setTargetAtTime(42 + clamped * 34, now, 0.08);
-    this.engineFilter.frequency.setTargetAtTime(125 + clamped * 115, now, 0.08);
+    this.engineGain.gain.setTargetAtTime(0.095 + clamped * 0.055, now, 0.08);
+    this.engineOsc.frequency.setTargetAtTime(40 + clamped * 36, now, 0.08);
+    this.engineFilter.frequency.setTargetAtTime(125 + clamped * 125, now, 0.08);
+
+    if (this.trackGain && this.trackOsc) {
+      const moving = clamped > 0.08 || turning;
+      this.trackGain.gain.setTargetAtTime(moving ? 0.042 + clamped * 0.025 : 0.0001, now, 0.06);
+      this.trackOsc.frequency.setTargetAtTime(18 + clamped * 18 + (turning ? 5 : 0), now, 0.06);
+    }
   }
 
   public playAxeChop(): void {
     if (!this.ctx || !this.masterGain || this.muted) return;
     const now = this.ctx.currentTime;
 
-    // Woody body thud
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
     osc.type = 'triangle';
@@ -158,7 +248,6 @@ class AudioEngine {
     osc.start(now);
     osc.stop(now + 0.12);
 
-    // Crisp wood crack noise burst
     if (this.noiseBuffer) {
       const src = this.ctx.createBufferSource();
       src.buffer = this.noiseBuffer;
@@ -187,20 +276,159 @@ class AudioEngine {
     osc.type = 'sawtooth';
     const baseFreq = tier >= 5 ? 115 : tier === 4 ? 96 : 82;
     osc.frequency.setValueAtTime(baseFreq + Math.random() * 14, now);
-    osc.frequency.linearRampToValueAtTime(baseFreq * 1.18, now + 0.11);
+    osc.frequency.linearRampToValueAtTime(baseFreq * 1.15, now + 0.1);
 
     filter.type = 'bandpass';
-    filter.frequency.value = 520 + tier * 65;
-    filter.Q.value = 1.2;
+    filter.frequency.value = 540 + tier * 65;
+    filter.Q.value = 1.3;
 
-    gain.gain.setValueAtTime(0.13, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.13);
+    gain.gain.setValueAtTime(0.09, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
 
     osc.connect(filter);
     filter.connect(gain);
     gain.connect(this.masterGain);
     osc.start(now);
-    osc.stop(now + 0.14);
+    osc.stop(now + 0.12);
+  }
+
+  public playHarvesterCut(): void {
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+
+    const osc = this.ctx.createOscillator();
+    const filter = this.ctx.createBiquadFilter();
+    const gain = this.ctx.createGain();
+
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(140, now);
+    osc.frequency.exponentialRampToValueAtTime(68, now + 0.15);
+
+    filter.type = 'lowpass';
+    filter.frequency.value = 620;
+
+    gain.gain.setValueAtTime(0.18, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.17);
+  }
+
+  public playOverheatHiss(): void {
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer || this.muted) return;
+    const now = this.ctx.currentTime;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'highpass';
+    filter.frequency.value = 1600;
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.22, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.42);
+
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.masterGain);
+    src.start(now, Math.random() * 0.8, 0.45);
+  }
+
+  public playLogPickup(): void {
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(240, now);
+    osc.frequency.exponentialRampToValueAtTime(380, now + 0.065);
+    gain.gain.setValueAtTime(0.13, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
+    osc.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.09);
+  }
+
+  public playLogOffload(): void {
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(310, now);
+    osc.frequency.exponentialRampToValueAtTime(190, now + 0.07);
+    gain.gain.setValueAtTime(0.08, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
+    osc.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.09);
+  }
+
+  public playJump(): void {
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(140, now);
+    osc.frequency.exponentialRampToValueAtTime(245, now + 0.09);
+    gain.gain.setValueAtTime(0.09, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
+    osc.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.11);
+  }
+
+  public playLand(): void {
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(95, now);
+    osc.frequency.exponentialRampToValueAtTime(42, now + 0.08);
+    gain.gain.setValueAtTime(0.14, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+    osc.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.1);
+  }
+
+  public playDroneCutPulse(): void {
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(620, now);
+    osc.frequency.exponentialRampToValueAtTime(410, now + 0.08);
+    gain.gain.setValueAtTime(0.035, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+    osc.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.1);
+  }
+
+  public playWarningBeep(): void {
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(440, now);
+    osc.frequency.setValueAtTime(349.23, now + 0.08);
+    gain.gain.setValueAtTime(0.08, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+    osc.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.2);
   }
 
   public playTreeFallThud(heavy = false): void {
@@ -221,7 +449,6 @@ class AudioEngine {
     osc.start(now);
     osc.stop(now + 0.4);
 
-    // Foliage brush rustle
     if (this.noiseBuffer) {
       const src = this.ctx.createBufferSource();
       src.buffer = this.noiseBuffer;
@@ -245,8 +472,8 @@ class AudioEngine {
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
     osc.type = 'sine';
-    osc.frequency.setValueAtTime(987.77, now); // B5
-    osc.frequency.setValueAtTime(1318.51, now + 0.055); // E6
+    osc.frequency.setValueAtTime(987.77, now);
+    osc.frequency.setValueAtTime(1318.51, now + 0.055);
 
     gain.gain.setValueAtTime(0.001, now);
     gain.gain.exponentialRampToValueAtTime(0.11, now + 0.015);
@@ -266,9 +493,9 @@ class AudioEngine {
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
     osc.type = 'triangle';
-    osc.frequency.setValueAtTime(523.25, now); // C5
-    osc.frequency.setValueAtTime(659.25, now + 0.07); // E5
-    osc.frequency.setValueAtTime(783.99, now + 0.14); // G5
+    osc.frequency.setValueAtTime(523.25, now);
+    osc.frequency.setValueAtTime(659.25, now + 0.07);
+    osc.frequency.setValueAtTime(783.99, now + 0.14);
 
     gain.gain.setValueAtTime(0.001, now);
     gain.gain.exponentialRampToValueAtTime(0.15, now + 0.02);

@@ -11,6 +11,7 @@ import { PlayerCharacter } from './PlayerCharacter';
 import { FallingAndLogs } from './FallingAndLogs';
 import { ForestHarvester } from './ForestHarvester';
 import { AutoLoggers } from './AutoLoggers';
+import { HomeCamera } from './HomeCamera';
 
 /**
  * Throttled FPS sampler — accumulates frames in refs and pushes to Zustand
@@ -36,6 +37,7 @@ function FpsSampler() {
 
 function SceneContent() {
   const aoEnabled = useGameStore((s) => s.graphics.aoEnabled);
+  const appScreen = useGameStore((s) => s.appScreen);
 
   return (
     <>
@@ -43,10 +45,16 @@ function SceneContent() {
       <Terrain />
       <ForestRenderer />
       <SawmillBase />
-      <FallingAndLogs />
-      <PlayerCharacter />
-      <ForestHarvester />
-      <AutoLoggers />
+      {appScreen === 'home' ? (
+        <HomeCamera />
+      ) : (
+        <>
+          <FallingAndLogs />
+          <PlayerCharacter />
+          <ForestHarvester />
+          <AutoLoggers />
+        </>
+      )}
 
       {aoEnabled && (
         <EffectComposer multisampling={4}>

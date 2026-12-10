@@ -11,12 +11,13 @@ import {
 } from '../config/upgrades';
 import { getForestData } from './forestData';
 
-export const SAVE_STORAGE_KEY = 'clear-the-forest-save-v2';
+export const SAVE_SLOT_COUNT = 3;
+const SLOT_KEY_PREFIX = 'clear-the-forest-slot-';
+const LEGACY_SAVE_KEY_V2 = 'clear-the-forest-save-v2';
 const LEGACY_SAVE_KEY_V1 = 'clear-the-forest-save-v1';
 const IDB_NAME = 'clear-the-forest-db';
 const IDB_STORE = 'saves';
-const IDB_KEY = 'primary';
-const MAX_IMPORT_BYTES = 128 * 1024; // 128 KB safety cap
+const MAX_IMPORT_BYTES = 128 * 1024;
 
 const VALID_SHADOWS: readonly ShadowQuality[] = ['off', 'medium', 'high', 'ultra'];
 const VALID_RENDER_SCALES = [0.75, 1.0, 1.25, 1.5] as const;
@@ -30,7 +31,9 @@ export interface SavedGraphics {
 
 export interface SavedGamePayload {
   version: 2;
+  slotName: string;
   savedAt: number;
+  felledCount: number;
   money: number;
   carryLevel: number;
   toolTier: number;
@@ -44,13 +47,29 @@ export interface SavedGamePayload {
   audioVolume: number;
   audioMuted: boolean;
   graphics: SavedGraphics;
-  /** Base64-encoded 1,250-byte bitmask for all 10,000 trees (1 = felled/stump) */
   felledBitmask: string;
+}
+
+export interface SaveSlotSummary {
+  slotId: number;
+  empty: boolean;
+  slotName: string;
+  savedAt: number;
+  felledCount: number;
+  money: number;
+  unlockedToolTier: number;
+  harvesterLevel: number;
+  droneCount: number;
 }
 
 export interface SaveWriteResult {
   ok: boolean;
   error?: string;
+}
+
+function slotKey(slotId: number): string {
+  const safe = Math.max(0, Math.min(SAVE_SLOT_COUNT - 1, Math.floor(slotId)));
+  return `${SLOT_KEY_PREFIX}${safe}`;
 }
 
 function sanitizeInt(val: unknown, min: number, max: number, fallback: number): number {
@@ -86,8 +105,11 @@ function sanitizeGraphics(val: unknown): SavedGraphics {
   if (!val || typeof val !== 'object') return defaults;
   const g = val as Record<string, unknown>;
 
-  const rawScale = typeof g.renderScale === 'number' && Number.isFinite(g.renderScale) ? g.renderScale : 1.0;
-  const renderScale = (VALID_RENDER_SCALES as readonly number[]).includes(rawScale) ? rawScale : 1.0;
+  const rawScale =
+    typeof g.renderScale === 'number' && Number.isFinite(g.renderScale) ? g.renderScale : 1.0;
+  const renderScale = (VALID_RENDER_SCALES as readonly number[]).includes(rawScale)
+    ? rawScale
+    : 1.0;
 
   const shadowQuality =
     typeof g.shadowQuality === 'string' &&
@@ -113,11 +135,26 @@ function sanitizeBitmask(val: unknown): string {
   }
 }
 
-/**
- * Strictly validates & sanitizes any loaded or imported save object (v1 or v2).
- * Prevents NaN, negative values, out-of-range tiers, or corrupted payloads.
- */
-export function validateAndSanitizeSave(raw: unknown): SavedGamePayload | null {
+function countBitsInBitmask(base64: string): number {
+  if (!base64) return 0;
+  try {
+    const binary = atob(base64);
+    let total = 0;
+    const maxBytes = Math.min(binary.length, Math.ceil(TOTAL_TREES / 8));
+    for (let b = 0; b < maxBytes; b++) {
+      let byte = binary.charCodeAt(b);
+      while (byte !== 0) {
+        total += byte & 1;
+        byte >>>= 1;
+      }
+    }
+    return Math.min(TOTAL_TREES, total);
+  } catch {
+    return 0;
+  }
+}
+
+export function validateAndSanitizeSave(raw: unknown, fallbackSlotId = 0): SavedGamePayload | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const obj = raw as Record<string, unknown>;
 
@@ -131,13 +168,21 @@ export function validateAndSanitizeSave(raw: unknown): SavedGamePayload | null {
   const harvesterLevel = sanitizeInt(obj.harvesterLevel, 0, MAX_HARVESTER_LEVEL, 0);
   const droneCount = sanitizeInt(obj.droneCount, 0, MAX_DRONES, 0);
   const money = sanitizeInt(obj.money, 0, 999_999_999, 0);
+  const felledBitmask = sanitizeBitmask(obj.felledBitmask);
+  const bitCount = countBitsInBitmask(felledBitmask);
+  const felledCount = Math.max(bitCount, sanitizeInt(obj.felledCount, 0, TOTAL_TREES, bitCount));
 
   const shoulderCap = CARRY_CAPACITY_LEVELS[carryLevel];
   const harvesterCap = harvesterLevel > 0 ? getHarvesterSpec(harvesterLevel).cargoCapacity : 0;
 
+  const rawName = typeof obj.slotName === 'string' ? obj.slotName.trim().slice(0, 32) : '';
+  const slotName = rawName.length > 0 ? rawName : `Foresta #${fallbackSlotId + 1}`;
+
   return {
     version: 2,
+    slotName,
     savedAt: sanitizeInt(obj.savedAt, 0, Date.now() + 86_400_000, Date.now()),
+    felledCount,
     money,
     carryLevel,
     toolTier,
@@ -151,7 +196,7 @@ export function validateAndSanitizeSave(raw: unknown): SavedGamePayload | null {
     audioVolume: sanitizeFloat(obj.audioVolume, 0, 1, 0.65),
     audioMuted: typeof obj.audioMuted === 'boolean' ? obj.audioMuted : false,
     graphics: sanitizeGraphics(obj.graphics),
-    felledBitmask: sanitizeBitmask(obj.felledBitmask),
+    felledBitmask,
   };
 }
 
@@ -173,8 +218,17 @@ export function encodeFelledBitmask(): string {
   return btoa(binary);
 }
 
+/**
+ * Resets all 10,000 trees to Alive and applies a saved felled bitmask cleanly.
+ */
 export function applyFelledBitmaskToForest(base64: string): number {
   const forest = getForestData();
+  // First restore every tree to Alive with full HP
+  for (let i = 0; i < forest.count; i++) {
+    forest.state[i] = TreeState.Alive;
+    forest.hp[i] = forest.maxHp[i];
+  }
+
   let felledCount = 0;
   if (!base64) return 0;
 
@@ -202,7 +256,7 @@ export function applyFelledBitmaskToForest(base64: string): number {
 }
 
 // =============================================================================
-// IndexedDB Redundant Mirror (graceful fallback if unavailable)
+// IndexedDB Redundant Mirror
 // =============================================================================
 function openSaveDB(): Promise<IDBDatabase | null> {
   if (typeof indexedDB === 'undefined') return Promise.resolve(null);
@@ -223,12 +277,12 @@ function openSaveDB(): Promise<IDBDatabase | null> {
   });
 }
 
-async function mirrorSaveToIndexedDB(payload: SavedGamePayload): Promise<void> {
+async function mirrorSlotToIndexedDB(slotId: number, payload: SavedGamePayload): Promise<void> {
   const db = await openSaveDB();
   if (!db) return;
   try {
     const tx = db.transaction(IDB_STORE, 'readwrite');
-    tx.objectStore(IDB_STORE).put(payload, IDB_KEY);
+    tx.objectStore(IDB_STORE).put(payload, slotKey(slotId));
   } catch {
     // Silent fallback
   } finally {
@@ -236,12 +290,12 @@ async function mirrorSaveToIndexedDB(payload: SavedGamePayload): Promise<void> {
   }
 }
 
-async function clearIndexedDBSave(): Promise<void> {
+async function clearSlotFromIndexedDB(slotId: number): Promise<void> {
   const db = await openSaveDB();
   if (!db) return;
   try {
     const tx = db.transaction(IDB_STORE, 'readwrite');
-    tx.objectStore(IDB_STORE).delete(IDB_KEY);
+    tx.objectStore(IDB_STORE).delete(slotKey(slotId));
   } catch {
     // Silent fallback
   } finally {
@@ -249,110 +303,141 @@ async function clearIndexedDBSave(): Promise<void> {
   }
 }
 
-export async function readBackupFromIndexedDB(): Promise<SavedGamePayload | null> {
-  const db = await openSaveDB();
-  if (!db) return null;
-  return new Promise((resolve) => {
-    try {
-      const tx = db.transaction(IDB_STORE, 'readonly');
-      const req = tx.objectStore(IDB_STORE).get(IDB_KEY);
-      req.onsuccess = () => {
-        db.close();
-        resolve(validateAndSanitizeSave(req.result));
-      };
-      req.onerror = () => {
-        db.close();
-        resolve(null);
-      };
-    } catch {
-      db.close();
-      resolve(null);
+/**
+ * One-time migration from legacy single-slot saves (v1/v2) into Slot 0.
+ */
+export function migrateLegacySaveIfNeeded(): void {
+  try {
+    if (localStorage.getItem(slotKey(0))) return;
+    const raw =
+      localStorage.getItem(LEGACY_SAVE_KEY_V2) ?? localStorage.getItem(LEGACY_SAVE_KEY_V1);
+    if (!raw) return;
+    const valid = validateAndSanitizeSave(JSON.parse(raw), 0);
+    if (valid) {
+      localStorage.setItem(slotKey(0), JSON.stringify(valid));
+      void mirrorSlotToIndexedDB(0, valid);
     }
-  });
+  } catch {
+    // Ignore
+  }
 }
 
-// =============================================================================
-// Primary Save / Load / Export / Import API
-// =============================================================================
-export function writeSaveToStorage(
-  partial: Omit<SavedGamePayload, 'version' | 'savedAt' | 'felledBitmask'>
+export function readSlotFromStorage(slotId: number): SavedGamePayload | null {
+  try {
+    const raw = localStorage.getItem(slotKey(slotId));
+    if (!raw) return null;
+    return validateAndSanitizeSave(JSON.parse(raw), slotId);
+  } catch {
+    return null;
+  }
+}
+
+export function listSaveSlots(): SaveSlotSummary[] {
+  migrateLegacySaveIfNeeded();
+  const list: SaveSlotSummary[] = [];
+  for (let i = 0; i < SAVE_SLOT_COUNT; i++) {
+    const data = readSlotFromStorage(i);
+    if (!data) {
+      list.push({
+        slotId: i,
+        empty: true,
+        slotName: `Slot ${i + 1} (Vuoto)`,
+        savedAt: 0,
+        felledCount: 0,
+        money: 0,
+        unlockedToolTier: 1,
+        harvesterLevel: 0,
+        droneCount: 0,
+      });
+    } else {
+      list.push({
+        slotId: i,
+        empty: false,
+        slotName: data.slotName,
+        savedAt: data.savedAt,
+        felledCount: data.felledCount,
+        money: data.money,
+        unlockedToolTier: data.unlockedToolTier,
+        harvesterLevel: data.harvesterLevel,
+        droneCount: data.droneCount,
+      });
+    }
+  }
+  return list;
+}
+
+export function writeSlotToStorage(
+  slotId: number,
+  partial: Omit<SavedGamePayload, 'version' | 'savedAt' | 'felledBitmask' | 'slotName'> & {
+    slotName?: string;
+  }
 ): SaveWriteResult {
   const full: SavedGamePayload = {
     version: 2,
+    slotName: partial.slotName ?? `Foresta #${slotId + 1}`,
     savedAt: Date.now(),
-    ...partial,
+    felledCount: partial.felledCount,
+    money: partial.money,
+    carryLevel: partial.carryLevel,
+    toolTier: partial.toolTier,
+    unlockedToolTier: partial.unlockedToolTier,
+    speedLevel: partial.speedLevel,
+    valueLevel: partial.valueLevel,
+    harvesterLevel: partial.harvesterLevel,
+    droneCount: partial.droneCount,
+    carriedLogs: partial.carriedLogs,
+    harvesterCargo: partial.harvesterCargo,
+    audioVolume: partial.audioVolume,
+    audioMuted: partial.audioMuted,
+    graphics: partial.graphics,
     felledBitmask: encodeFelledBitmask(),
   };
 
-  // Async mirror to IndexedDB for resilience
-  void mirrorSaveToIndexedDB(full);
+  void mirrorSlotToIndexedDB(slotId, full);
 
   try {
-    localStorage.setItem(SAVE_STORAGE_KEY, JSON.stringify(full));
+    localStorage.setItem(slotKey(slotId), JSON.stringify(full));
     return { ok: true };
   } catch (err) {
     const isQuota =
-      err instanceof DOMException &&
-      (err.name === 'QuotaExceededError' || err.code === 22);
+      err instanceof DOMException && (err.name === 'QuotaExceededError' || err.code === 22);
     return {
       ok: false,
       error: isQuota
-        ? 'Spazio di archiviazione locale esaurito (QuotaExceededError). Usa Esporta JSON per il backup.'
-        : 'Storage locale non disponibile (es. navigazione privata). I progressi potrebbero non persistere.',
+        ? 'Spazio di archiviazione locale esaurito (QuotaExceededError). Usa Esporta JSON.'
+        : 'Storage locale non disponibile (es. navigazione privata).',
     };
   }
 }
 
-export function readSaveFromStorage(): SavedGamePayload | null {
+export function deleteSlotFromStorage(slotId: number): void {
   try {
-    const rawV2 = localStorage.getItem(SAVE_STORAGE_KEY);
-    if (rawV2) {
-      const valid = validateAndSanitizeSave(JSON.parse(rawV2));
-      if (valid) return valid;
+    localStorage.removeItem(slotKey(slotId));
+    if (slotId === 0) {
+      localStorage.removeItem(LEGACY_SAVE_KEY_V2);
+      localStorage.removeItem(LEGACY_SAVE_KEY_V1);
     }
-    const rawV1 = localStorage.getItem(LEGACY_SAVE_KEY_V1);
-    if (rawV1) {
-      const valid = validateAndSanitizeSave(JSON.parse(rawV1));
-      if (valid) return valid;
-    }
-    return null;
   } catch {
-    return null;
+    // Ignore
   }
+  void clearSlotFromIndexedDB(slotId);
 }
 
-export function clearSaveFromStorage(): void {
-  try {
-    localStorage.removeItem(SAVE_STORAGE_KEY);
-    localStorage.removeItem(LEGACY_SAVE_KEY_V1);
-  } catch {
-    // Ignore storage error
-  }
-  void clearIndexedDBSave();
-}
-
-export function exportSaveAsJson(
-  partial: Omit<SavedGamePayload, 'version' | 'savedAt' | 'felledBitmask'>
-): void {
-  const full: SavedGamePayload = {
-    version: 2,
-    savedAt: Date.now(),
-    ...partial,
-    felledBitmask: encodeFelledBitmask(),
-  };
-  const blob = new Blob([JSON.stringify(full, null, 2)], { type: 'application/json' });
+export function exportSlotPayloadAsJson(slotId: number, payload: SavedGamePayload): void {
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
   const dateStr = new Date().toISOString().slice(0, 10);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `clear-the-forest-save-${dateStr}.json`;
+  a.download = `clear-the-forest-slot${slotId + 1}-${dateStr}.json`;
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
   URL.revokeObjectURL(url);
 }
 
-export function importSaveFromJsonText(
+export function importJsonIntoSlot(
+  slotId: number,
   jsonText: string
 ): { ok: true; payload: SavedGamePayload } | { ok: false; error: string } {
   if (jsonText.length > MAX_IMPORT_BYTES) {
@@ -360,12 +445,12 @@ export function importSaveFromJsonText(
   }
   try {
     const parsed: unknown = JSON.parse(jsonText);
-    const sanitized = validateAndSanitizeSave(parsed);
+    const sanitized = validateAndSanitizeSave(parsed, slotId);
     if (!sanitized) {
       return { ok: false, error: 'Formato salvataggio non riconosciuto o file corrotto.' };
     }
-    localStorage.setItem(SAVE_STORAGE_KEY, JSON.stringify(sanitized));
-    void mirrorSaveToIndexedDB(sanitized);
+    localStorage.setItem(slotKey(slotId), JSON.stringify(sanitized));
+    void mirrorSlotToIndexedDB(slotId, sanitized);
     return { ok: true, payload: sanitized };
   } catch {
     return { ok: false, error: 'Impossibile leggere il file JSON selezionato.' };
