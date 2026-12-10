@@ -6,7 +6,6 @@ import { SPECIES_CONFIG, TreeSpecies } from '../config/constants';
 import { getTerrainHeight } from '../engine/terrainMath';
 import {
   MAX_FALLING_TREES,
-  MAX_FLYING_LOGS,
   MAX_GROUND_LOGS,
   MAX_LEAF_PARTICLES,
   spawnGroundLog,
@@ -53,7 +52,6 @@ export function FallingAndLogs() {
   const fallRedCanopyRef = useRef<THREE.InstancedMesh>(null);
 
   const groundLogsRef = useRef<THREE.InstancedMesh>(null);
-  const flyingLogsRef = useRef<THREE.InstancedMesh>(null);
   const leavesRef = useRef<THREE.InstancedMesh>(null);
 
   // Initialize all pooled instances to scale 0
@@ -66,7 +64,6 @@ export function FallingAndLogs() {
       fallRedTrunkRef.current,
       fallRedCanopyRef.current,
       groundLogsRef.current,
-      flyingLogsRef.current,
       leavesRef.current,
     ];
     for (const mesh of meshes) {
@@ -290,49 +287,7 @@ export function FallingAndLogs() {
     }
 
     // =========================================================================
-    // 3. FLYING OFFLOAD LOGS (arc from player shoulders to Sawmill intake -> $)
-    // =========================================================================
-    const flyingMesh = flyingLogsRef.current;
-    if (flyingMesh) {
-      let visibleFly = 0;
-      for (let i = 0; i < MAX_FLYING_LOGS; i++) {
-        const f = worldSim.flyingLogs[i];
-        if (!f.active) continue;
-
-        f.progress += dt * 2.6;
-        if (f.progress >= 1) {
-          f.active = false;
-          useGameStore.getState().addMoney(SPECIES_CONFIG[f.species].woodValue);
-          continue;
-        }
-
-        const t = f.progress;
-        const arcY = Math.sin(t * Math.PI) * 2.4;
-        const x = f.startX + (f.endX - f.startX) * t;
-        const y = f.startY + (f.endY - f.startY) * t + arcY;
-        const z = f.startZ + (f.endZ - f.startZ) * t;
-
-        const [sx, sy, sz] = LOG_SCALES[f.species];
-        _pos.set(x, y, z);
-        _euler.set(t * Math.PI * 2.5, f.rotY + t * 1.4, 0);
-        _quat.setFromEuler(_euler);
-        _scale.set(sx * 0.9, sy * 0.9, sz * 0.9);
-        _mat.compose(_pos, _quat, _scale);
-
-        flyingMesh.setMatrixAt(visibleFly, _mat);
-        flyingMesh.setColorAt(visibleFly, LOG_TINTS[f.species]);
-        visibleFly++;
-      }
-
-      for (let j = visibleFly; j < MAX_FLYING_LOGS; j++) {
-        flyingMesh.setMatrixAt(j, _zeroMatrix);
-      }
-      flyingMesh.instanceMatrix.needsUpdate = true;
-      if (flyingMesh.instanceColor) flyingMesh.instanceColor.needsUpdate = true;
-    }
-
-    // =========================================================================
-    // 4. LEAF BURST PARTICLES
+    // 3. LEAF BURST PARTICLES
     // =========================================================================
     const leafMesh = leavesRef.current;
     if (leafMesh) {
@@ -427,13 +382,6 @@ export function FallingAndLogs() {
         args={[assets.logGeometry, assets.stumpAndLogMaterial, MAX_GROUND_LOGS]}
         castShadow
         receiveShadow
-      />
-
-      {/* Flying logs offloading into sawmill */}
-      <instancedMesh
-        ref={flyingLogsRef}
-        args={[assets.logGeometry, assets.stumpAndLogMaterial, MAX_FLYING_LOGS]}
-        castShadow
       />
 
       {/* Leaf burst particles */}

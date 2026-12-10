@@ -40,6 +40,7 @@ export function GameHUD() {
 
   const percent = totalTrees > 0 ? (felledCount / totalTrees) * 100 : 0;
   const isFull = carriedCount >= shoulderCapacity;
+  const inChopRange = targetTree !== null;
 
   const targetCfg = targetTree ? SPECIES_CONFIG[targetTree.species] : null;
   const targetHpPct =
@@ -47,136 +48,181 @@ export function GameHUD() {
 
   return (
     <div className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between p-4">
-      {/* Top Bar: Left stats | Center Global Progress | Right FPS & Graphics Settings */}
-      <div className="flex items-start justify-between gap-4">
-        {/* Left: Money & Shoulder Capacity */}
-        <div className="pointer-events-auto flex items-center gap-2.5">
-          <div className="relative flex items-center gap-2 rounded-xl border border-white/15 bg-slate-950/75 px-3.5 py-2 shadow-lg backdrop-blur-md">
-            <Coins className="h-4 w-4 text-amber-400" />
-            <span className="text-xs font-medium uppercase tracking-wider text-slate-400">
-              Soldi
-            </span>
-            <span className="font-mono text-base font-bold text-amber-300">
-              ${formatItalianInt(money)}
-            </span>
-            {earnToast !== null && (
-              <span className="absolute -bottom-7 left-1/2 -translate-x-1/2 rounded-md bg-emerald-500/90 px-2 py-0.5 font-mono text-xs font-bold text-slate-950 shadow">
-                +${earnToast}
+      {/* Top Area: Left stats | Center Global Progress + Top Banners | Right FPS & Graphics */}
+      <div className="flex flex-col items-center gap-2.5">
+        <div className="flex w-full items-start justify-between gap-4">
+          {/* Left: Money & Shoulder Capacity */}
+          <div className="pointer-events-auto flex items-center gap-2.5">
+            <div className="relative flex items-center gap-2 rounded-xl border border-white/15 bg-slate-950/75 px-3.5 py-2 shadow-lg backdrop-blur-md">
+              <Coins className="h-4 w-4 text-amber-400" />
+              <span className="text-xs font-medium uppercase tracking-wider text-slate-400">
+                Soldi
               </span>
-            )}
-          </div>
-
-          <div
-            className={`flex items-center gap-2 rounded-xl border px-3.5 py-2 shadow-lg backdrop-blur-md transition-colors ${
-              isFull
-                ? 'border-amber-400/70 bg-amber-950/85'
-                : 'border-white/15 bg-slate-950/75'
-            }`}
-          >
-            <Backpack className={`h-4 w-4 ${isFull ? 'text-amber-300' : 'text-emerald-400'}`} />
-            <span className="text-xs font-medium uppercase tracking-wider text-slate-300">
-              Spalle
-            </span>
-            <span
-              className={`font-mono text-base font-bold ${
-                isFull ? 'text-amber-300' : 'text-white'
-              }`}
-            >
-              {carriedCount} / {shoulderCapacity}
-            </span>
-          </div>
-        </div>
-
-        {/* Center: Viral Global Forest Deforestation Progress Bar */}
-        <div className="pointer-events-auto w-full max-w-xl rounded-2xl border border-emerald-400/25 bg-slate-950/80 px-5 py-3 shadow-2xl backdrop-blur-md">
-          <div className="mb-1.5 flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2">
-              <Trees className="h-5 w-5 text-emerald-400" />
-              <span className="text-sm font-bold tracking-wide text-white sm:text-base">
-                Foresta Disboscata:{' '}
-                <span className="font-mono text-emerald-400">{percent.toFixed(2)}%</span>
+              <span className="font-mono text-base font-bold text-amber-300">
+                ${formatItalianInt(money)}
               </span>
+              {earnToast !== null && (
+                <span className="absolute -bottom-7 left-1/2 -translate-x-1/2 rounded-md bg-emerald-500/90 px-2 py-0.5 font-mono text-xs font-bold text-slate-950 shadow">
+                  +${earnToast}
+                </span>
+              )}
             </div>
-            <span className="font-mono text-xs font-semibold text-slate-300 sm:text-sm">
-              ({formatItalianInt(felledCount)} / {formatItalianInt(totalTrees)} alberi)
-            </span>
-          </div>
 
-          <div className="h-3 w-full overflow-hidden rounded-full bg-slate-800/90 ring-1 ring-white/10">
             <div
-              className="h-full rounded-full bg-gradient-to-r from-emerald-500 via-lime-400 to-amber-400 transition-[width] duration-300"
-              style={{ width: `${Math.min(100, Math.max(0, percent))}%` }}
-            />
-          </div>
-        </div>
-
-        {/* Right: Camera Mode, Live FPS & PC Graphics Settings */}
-        <div className="pointer-events-auto flex items-center gap-2.5">
-          <div className="hidden items-center gap-1.5 rounded-xl border border-white/15 bg-slate-950/75 px-3 py-2 text-xs font-semibold text-slate-200 shadow-lg backdrop-blur-md lg:flex">
-            <Camera className="h-3.5 w-3.5 text-emerald-400" />
-            <span>{cameraMode === 'third' ? '3ª Persona' : '1ª Persona'}</span>
-            <kbd className="ml-1 rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-slate-300">
-              V
-            </kbd>
-          </div>
-
-          <div className="flex items-center gap-1.5 rounded-xl border border-white/15 bg-slate-950/75 px-3 py-2 shadow-lg backdrop-blur-md">
-            <Gauge className="h-4 w-4 text-sky-400" />
-            <span
-              className={`font-mono text-sm font-bold ${
-                fps >= 55 ? 'text-emerald-400' : fps >= 35 ? 'text-amber-400' : 'text-rose-400'
+              className={`flex items-center gap-2 rounded-xl border px-3.5 py-2 shadow-lg backdrop-blur-md transition-colors ${
+                isFull
+                  ? 'border-amber-400/70 bg-amber-950/85'
+                  : 'border-white/15 bg-slate-950/75'
               }`}
             >
-              {fps} FPS
-            </span>
+              <Backpack className={`h-4 w-4 ${isFull ? 'text-amber-300' : 'text-emerald-400'}`} />
+              <span className="text-xs font-medium uppercase tracking-wider text-slate-300">
+                Spalle
+              </span>
+              <span
+                className={`font-mono text-base font-bold ${
+                  isFull ? 'text-amber-300' : 'text-white'
+                }`}
+              >
+                {carriedCount} / {shoulderCapacity}
+              </span>
+            </div>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setSettingsOpen(true)}
-            className="flex cursor-pointer items-center gap-2 rounded-xl border border-white/15 bg-slate-950/80 px-3.5 py-2 text-sm font-semibold text-white shadow-lg backdrop-blur-md transition hover:border-emerald-400/50 hover:bg-slate-900/90 active:scale-[0.98]"
-            title="Impostazioni Grafiche PC"
-          >
-            <Settings className="h-4 w-4 text-slate-200" />
-            <span className="hidden md:inline">Grafica PC</span>
-          </button>
-        </div>
-      </div>
-
-      {/* Center Reticle (1st Person) + Target Tree Tooltip + Full Shoulders Alert */}
-      <div className="flex flex-col items-center justify-center gap-3">
-        {/* 1st Person Crosshair */}
-        {cameraMode === 'first' && (
-          <div className="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2">
-            <div className="relative h-5 w-5">
-              <span className="absolute top-1/2 left-0 h-0.5 w-1.5 -translate-y-1/2 rounded bg-white/90 shadow" />
-              <span className="absolute top-1/2 right-0 h-0.5 w-1.5 -translate-y-1/2 rounded bg-white/90 shadow" />
-              <span className="absolute top-0 left-1/2 h-1.5 w-0.5 -translate-x-1/2 rounded bg-white/90 shadow" />
-              <span className="absolute bottom-0 left-1/2 h-1.5 w-0.5 -translate-x-1/2 rounded bg-white/90 shadow" />
-              <span className="absolute top-1/2 left-1/2 h-1 w-1 -translate-x-1/2 -translate-y-1/2 rounded-full bg-emerald-400" />
+          {/* Center: Viral Global Forest Deforestation Progress Bar */}
+          <div className="pointer-events-auto w-full max-w-xl rounded-2xl border border-emerald-400/25 bg-slate-950/80 px-5 py-3 shadow-2xl backdrop-blur-md">
+            <div className="mb-1.5 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <Trees className="h-5 w-5 text-emerald-400" />
+                <span className="text-sm font-bold tracking-wide text-white sm:text-base">
+                  Foresta Disboscata:{' '}
+                  <span className="font-mono text-emerald-400">{percent.toFixed(2)}%</span>
+                </span>
+              </div>
+              <span className="font-mono text-xs font-semibold text-slate-300 sm:text-sm">
+                ({formatItalianInt(felledCount)} / {formatItalianInt(totalTrees)} alberi)
+              </span>
             </div>
+
+            <div className="h-3 w-full overflow-hidden rounded-full bg-slate-800/90 ring-1 ring-white/10">
+              <div
+                className="h-full rounded-full bg-gradient-to-r from-emerald-500 via-lime-400 to-amber-400 transition-[width] duration-300"
+                style={{ width: `${Math.min(100, Math.max(0, percent))}%` }}
+              />
+            </div>
+          </div>
+
+          {/* Right: Camera Mode, Live FPS & PC Graphics Settings */}
+          <div className="pointer-events-auto flex items-center gap-2.5">
+            <div className="hidden items-center gap-1.5 rounded-xl border border-white/15 bg-slate-950/75 px-3 py-2 text-xs font-semibold text-slate-200 shadow-lg backdrop-blur-md lg:flex">
+              <Camera className="h-3.5 w-3.5 text-emerald-400" />
+              <span>{cameraMode === 'third' ? '3ª Persona' : '1ª Persona'}</span>
+              <kbd className="ml-1 rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-slate-300">
+                V
+              </kbd>
+            </div>
+
+            <div className="flex items-center gap-1.5 rounded-xl border border-white/15 bg-slate-950/75 px-3 py-2 shadow-lg backdrop-blur-md">
+              <Gauge className="h-4 w-4 text-sky-400" />
+              <span
+                className={`font-mono text-sm font-bold ${
+                  fps >= 55 ? 'text-emerald-400' : fps >= 35 ? 'text-amber-400' : 'text-rose-400'
+                }`}
+              >
+                {fps} FPS
+              </span>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setSettingsOpen(true)}
+              className="flex cursor-pointer items-center gap-2 rounded-xl border border-white/15 bg-slate-950/80 px-3.5 py-2 text-sm font-semibold text-white shadow-lg backdrop-blur-md transition hover:border-emerald-400/50 hover:bg-slate-900/90 active:scale-[0.98]"
+              title="Impostazioni Grafiche PC"
+            >
+              <Settings className="h-4 w-4 text-slate-200" />
+              <span className="hidden md:inline">Grafica PC</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Non-intrusive top status banners (below progress bar, never blocking screen center) */}
+        {isFull && (
+          <div className="flex items-center gap-2 rounded-xl border border-amber-400/60 bg-amber-950/90 px-4 py-1.5 text-xs font-bold text-amber-200 shadow-xl backdrop-blur-md sm:text-sm">
+            <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400" />
+            <span>Spalle piene! Torna alla Piazzola Scarico Legna</span>
           </div>
         )}
 
-        {/* 1st Person Pointer Lock Hint */}
         {cameraMode === 'first' && !pointerLocked && (
           <div className="rounded-xl border border-sky-400/35 bg-slate-950/80 px-4 py-1.5 text-xs font-medium text-sky-200 shadow-lg backdrop-blur-md">
             Clicca sullo schermo per bloccare il cursore in 1ª Persona • Premi{' '}
             <span className="font-mono font-bold text-white">V</span> per tornare in 3ª Persona
           </div>
         )}
+      </div>
 
-        {/* Full Shoulders Warning */}
-        {isFull && (
-          <div className="flex items-center gap-2 rounded-xl border border-amber-400/60 bg-amber-950/90 px-4 py-2 text-sm font-bold text-amber-200 shadow-xl backdrop-blur-md">
-            <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400" />
-            <span>Spalle piene! Torna alla Piazzola Scarico Legna</span>
-          </div>
-        )}
+      {/* Screen Center: ONLY the minimalist crosshair (changes color & scale in chop range) */}
+      <div className="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2">
+        <div
+          className={`relative transition-transform duration-150 ${
+            inChopRange ? 'scale-125' : 'scale-100'
+          } ${cameraMode === 'first' ? 'h-5 w-5 opacity-95' : 'h-3.5 w-3.5 opacity-60'}`}
+        >
+          {cameraMode === 'first' && (
+            <>
+              <span
+                className={`absolute top-1/2 left-0 h-0.5 w-1.5 -translate-y-1/2 rounded shadow transition-colors ${
+                  inChopRange ? 'bg-amber-400' : 'bg-white/90'
+                }`}
+              />
+              <span
+                className={`absolute top-1/2 right-0 h-0.5 w-1.5 -translate-y-1/2 rounded shadow transition-colors ${
+                  inChopRange ? 'bg-amber-400' : 'bg-white/90'
+                }`}
+              />
+              <span
+                className={`absolute top-0 left-1/2 h-1.5 w-0.5 -translate-x-1/2 rounded shadow transition-colors ${
+                  inChopRange ? 'bg-amber-400' : 'bg-white/90'
+                }`}
+              />
+              <span
+                className={`absolute bottom-0 left-1/2 h-1.5 w-0.5 -translate-x-1/2 rounded shadow transition-colors ${
+                  inChopRange ? 'bg-amber-400' : 'bg-white/90'
+                }`}
+              />
+            </>
+          )}
+          <span
+            className={`absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full shadow transition-all ${
+              inChopRange
+                ? 'h-1.5 w-1.5 bg-amber-400 ring-2 ring-amber-400/35'
+                : 'h-1 w-1 bg-white/85'
+            }`}
+          />
+        </div>
+      </div>
 
-        {/* Targeted Tree HP Tooltip */}
+      {/* Bottom Row: Left Controls Legend | Right Compact Target Tree Widget */}
+      <div className="flex items-end justify-between gap-4">
+        <div className="rounded-xl border border-white/10 bg-slate-950/70 px-3.5 py-2 text-xs text-slate-300 backdrop-blur-md">
+          <span className="font-semibold text-emerald-400">WASD</span> Muovi
+          <span className="mx-1.5 text-slate-600">|</span>
+          <span className="font-semibold text-white">Shift</span> Corri
+          <span className="mx-1.5 text-slate-600">|</span>
+          <span className="font-semibold text-white">Spazio</span> Salta
+          <span className="mx-1.5 text-slate-600">|</span>
+          <span className="font-semibold text-amber-300">Click Sx / F</span> Taglia
+          <span className="mx-1.5 text-slate-600">|</span>
+          <span className="font-semibold text-white">Click Dx / Q-E</span> Ruota Camera
+          <span className="mx-1.5 text-slate-600">|</span>
+          <span className="font-semibold text-white">E</span> Raccogli
+          <span className="mx-1.5 text-slate-600">|</span>
+          <span className="font-semibold text-sky-300">V</span> 1ª/3ª Persona
+        </div>
+
+        {/* Bottom-Right Compact Target Tree Widget (keeps center viewport completely clean) */}
         {targetTree && targetCfg && (
-          <div className="w-64 rounded-xl border border-white/15 bg-slate-950/85 px-4 py-2.5 shadow-2xl backdrop-blur-md">
+          <div className="w-60 shrink-0 rounded-xl border border-emerald-400/30 bg-slate-950/85 px-3.5 py-2.5 shadow-2xl backdrop-blur-md">
             <div className="mb-1.5 flex items-center justify-between text-xs">
               <div className="flex items-center gap-1.5 font-bold text-white">
                 <Axe className="h-3.5 w-3.5 text-amber-400" />
@@ -194,29 +240,12 @@ export function GameHUD() {
             </div>
             <div className="mt-1.5 flex items-center justify-between text-[11px] text-slate-400">
               <span>[Click Sx / F] Taglia</span>
-              <span className="font-mono text-amber-300">${targetCfg.woodValue}/tronco</span>
+              <span className="font-mono font-semibold text-amber-300">
+                ${targetCfg.woodValue}/tronco
+              </span>
             </div>
           </div>
         )}
-      </div>
-
-      {/* Bottom Controls Legend */}
-      <div className="flex items-end justify-between">
-        <div className="rounded-xl border border-white/10 bg-slate-950/70 px-3.5 py-2 text-xs text-slate-300 backdrop-blur-md">
-          <span className="font-semibold text-emerald-400">WASD</span> Muovi
-          <span className="mx-1.5 text-slate-600">|</span>
-          <span className="font-semibold text-white">Shift</span> Corri
-          <span className="mx-1.5 text-slate-600">|</span>
-          <span className="font-semibold text-white">Spazio</span> Salta
-          <span className="mx-1.5 text-slate-600">|</span>
-          <span className="font-semibold text-amber-300">Click Sx / F</span> Taglia
-          <span className="mx-1.5 text-slate-600">|</span>
-          <span className="font-semibold text-white">Click Dx / Q-E</span> Ruota Camera
-          <span className="mx-1.5 text-slate-600">|</span>
-          <span className="font-semibold text-white">E</span> Raccogli
-          <span className="mx-1.5 text-slate-600">|</span>
-          <span className="font-semibold text-sky-300">V</span> 1ª/3ª Persona
-        </div>
       </div>
     </div>
   );

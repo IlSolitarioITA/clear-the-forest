@@ -61,6 +61,7 @@ export interface LeafParticleSlot {
 
 export interface FlyingLogSlot {
   active: boolean;
+  phase: 'arc' | 'conveyor';
   species: TreeSpecies;
   startX: number;
   startY: number;
@@ -145,6 +146,7 @@ export const worldSim = {
 
   flyingLogs: Array.from({ length: MAX_FLYING_LOGS }, (): FlyingLogSlot => ({
     active: false,
+    phase: 'arc',
     species: TreeSpecies.Pine,
     startX: 0,
     startY: 0,
@@ -286,6 +288,7 @@ export function spawnFlyingLog(
     const slot = worldSim.flyingLogs[i];
     if (!slot.active) {
       slot.active = true;
+      slot.phase = 'arc';
       slot.species = species;
       slot.startX = startX;
       slot.startY = startY;

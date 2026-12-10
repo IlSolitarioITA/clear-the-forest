@@ -78,55 +78,97 @@ export function PlayerCharacter() {
   const offloadTimerRef = useRef(0);
   const lastTargetKeyRef = useRef<string>('');
 
-  // Shared PBR materials for the stylized lumberjack
+  // Shared matte PBR materials for the stylized lumberjack
   const mats = useMemo(
     () => ({
       flannelRed: new THREE.MeshStandardMaterial({
-        color: '#b92b27',
-        roughness: 0.9,
+        color: '#a82c26',
+        roughness: 0.93,
         metalness: 0.0,
-        envMapIntensity: 0.22,
+        envMapIntensity: 0.2,
+      }),
+      flannelYoke: new THREE.MeshStandardMaterial({
+        color: '#781f1b',
+        roughness: 0.94,
+        metalness: 0.0,
+        envMapIntensity: 0.18,
       }),
       flannelDark: new THREE.MeshStandardMaterial({
-        color: '#232a34',
-        roughness: 0.92,
+        color: '#252d38',
+        roughness: 0.94,
         metalness: 0.0,
-        envMapIntensity: 0.2,
+        envMapIntensity: 0.18,
       }),
       jeans: new THREE.MeshStandardMaterial({
-        color: '#2c4a6e',
-        roughness: 0.92,
+        color: '#2b4769',
+        roughness: 0.93,
         metalness: 0.0,
-        envMapIntensity: 0.2,
+        envMapIntensity: 0.18,
       }),
       boots: new THREE.MeshStandardMaterial({
-        color: '#2e2118',
-        roughness: 0.88,
-        metalness: 0.05,
-        envMapIntensity: 0.22,
+        color: '#342419',
+        roughness: 0.9,
+        metalness: 0.02,
+        envMapIntensity: 0.2,
+      }),
+      bootSole: new THREE.MeshStandardMaterial({
+        color: '#1b1612',
+        roughness: 0.95,
+        metalness: 0.0,
+        envMapIntensity: 0.15,
       }),
       skin: new THREE.MeshStandardMaterial({
-        color: '#e5b896',
-        roughness: 0.85,
-        metalness: 0.0,
-        envMapIntensity: 0.22,
-      }),
-      beanie: new THREE.MeshStandardMaterial({
-        color: '#d97706',
-        roughness: 0.92,
+        color: '#e2b591',
+        roughness: 0.88,
         metalness: 0.0,
         envMapIntensity: 0.2,
       }),
-      axeHandle: new THREE.MeshStandardMaterial({
-        color: '#9c6f44',
-        roughness: 0.88,
+      beard: new THREE.MeshStandardMaterial({
+        color: '#4a3222',
+        roughness: 0.95,
         metalness: 0.0,
-        envMapIntensity: 0.22,
+        envMapIntensity: 0.18,
+      }),
+      beanie: new THREE.MeshStandardMaterial({
+        color: '#c96f18',
+        roughness: 0.94,
+        metalness: 0.0,
+        envMapIntensity: 0.18,
+      }),
+      beanieRim: new THREE.MeshStandardMaterial({
+        color: '#9e5310',
+        roughness: 0.95,
+        metalness: 0.0,
+        envMapIntensity: 0.18,
+      }),
+      beltBuckle: new THREE.MeshStandardMaterial({
+        color: '#d4a648',
+        roughness: 0.45,
+        metalness: 0.65,
+        envMapIntensity: 0.35,
+      }),
+      axeHandle: new THREE.MeshStandardMaterial({
+        color: '#8f6239',
+        roughness: 0.89,
+        metalness: 0.0,
+        envMapIntensity: 0.2,
+      }),
+      axeGrip: new THREE.MeshStandardMaterial({
+        color: '#27272a',
+        roughness: 0.94,
+        metalness: 0.0,
+        envMapIntensity: 0.16,
+      }),
+      axePoll: new THREE.MeshStandardMaterial({
+        color: '#334155',
+        roughness: 0.52,
+        metalness: 0.68,
+        envMapIntensity: 0.32,
       }),
       axeSteel: new THREE.MeshStandardMaterial({
-        color: '#cbd5e1',
-        roughness: 0.35,
-        metalness: 0.82,
+        color: '#dce5ef',
+        roughness: 0.28,
+        metalness: 0.86,
         envMapIntensity: 0.45,
       }),
     }),
@@ -649,74 +691,116 @@ export function PlayerCharacter() {
       {/* 3rd-Person Playable Lumberjack + Shoulder Log Stack */}
       <group ref={playerGroupRef} name="player-character">
         <group ref={bodyMeshGroupRef}>
-          {/* Torso (Flannel Lumberjack Jacket) */}
+          {/* Torso (Matte Flannel Lumberjack Jacket with shoulder yoke & collar) */}
           <mesh position={[0, 1.18, 0]} castShadow receiveShadow material={mats.flannelRed}>
-            <boxGeometry args={[0.58, 0.72, 0.32]} />
+            <boxGeometry args={[0.56, 0.68, 0.3]} />
           </mesh>
-          {/* Dark belt & suspenders detail */}
-          <mesh position={[0, 0.86, 0]} castShadow material={mats.flannelDark}>
-            <boxGeometry args={[0.6, 0.1, 0.34]} />
+          {/* Upper shoulder yoke (distinct depth, zero z-fighting) */}
+          <mesh position={[0, 1.44, 0]} castShadow material={mats.flannelYoke}>
+            <boxGeometry args={[0.59, 0.16, 0.32]} />
           </mesh>
-          <mesh position={[-0.14, 1.2, 0.165]} material={mats.flannelDark}>
-            <boxGeometry args={[0.07, 0.64, 0.02]} />
+          {/* Collar & neck */}
+          <mesh position={[0, 1.54, 0]} material={mats.skin}>
+            <cylinderGeometry args={[0.09, 0.1, 0.12, 8]} />
           </mesh>
-          <mesh position={[0.14, 1.2, 0.165]} material={mats.flannelDark}>
-            <boxGeometry args={[0.07, 0.64, 0.02]} />
+          {/* Belt & brass buckle */}
+          <mesh position={[0, 0.84, 0]} castShadow material={mats.flannelDark}>
+            <boxGeometry args={[0.58, 0.09, 0.32]} />
+          </mesh>
+          <mesh position={[0, 0.84, 0.165]} material={mats.beltBuckle}>
+            <boxGeometry args={[0.1, 0.075, 0.02]} />
+          </mesh>
+          {/* Pelvis / hip connector */}
+          <mesh position={[0, 0.74, 0]} castShadow material={mats.jeans}>
+            <boxGeometry args={[0.52, 0.14, 0.28]} />
           </mesh>
 
-          {/* Head & Forestry Beanie */}
-          <mesh position={[0, 1.72, 0]} castShadow receiveShadow material={mats.skin}>
-            <boxGeometry args={[0.36, 0.36, 0.36]} />
-          </mesh>
-          <mesh position={[0, 1.92, -0.02]} castShadow material={mats.beanie}>
-            <boxGeometry args={[0.4, 0.16, 0.4]} />
-          </mesh>
-
-          {/* Left Leg */}
-          <group ref={leftLegRef} position={[-0.15, 0.8, 0]}>
-            <mesh position={[0, -0.34, 0]} castShadow receiveShadow material={mats.jeans}>
-              <boxGeometry args={[0.22, 0.64, 0.24]} />
+          {/* Head (clean proportions, beard & eyes — zero overlap with beanie!) */}
+          <group position={[0, 1.72, 0]}>
+            <mesh castShadow receiveShadow material={mats.skin}>
+              <boxGeometry args={[0.34, 0.32, 0.34]} />
             </mesh>
-            <mesh position={[0, -0.7, 0.04]} castShadow material={mats.boots}>
-              <boxGeometry args={[0.23, 0.18, 0.32]} />
+            {/* Lumberjack beard along lower front jaw */}
+            <mesh position={[0, -0.09, 0.175]} material={mats.beard}>
+              <boxGeometry args={[0.3, 0.14, 0.03]} />
+            </mesh>
+            {/* Eyes */}
+            <mesh position={[-0.075, 0.03, 0.172]} material={mats.flannelDark}>
+              <boxGeometry args={[0.045, 0.045, 0.015]} />
+            </mesh>
+            <mesh position={[0.075, 0.03, 0.172]} material={mats.flannelDark}>
+              <boxGeometry args={[0.045, 0.045, 0.015]} />
+            </mesh>
+            {/* Clean Knitted Forestry Beanie seated above top of head (y = +0.16 to +0.34) */}
+            <mesh position={[0, 0.185, 0]} castShadow material={mats.beanieRim}>
+              <boxGeometry args={[0.37, 0.07, 0.37]} />
+            </mesh>
+            <mesh position={[0, 0.265, -0.01]} castShadow material={mats.beanie}>
+              <boxGeometry args={[0.33, 0.11, 0.33]} />
             </mesh>
           </group>
 
-          {/* Right Leg */}
-          <group ref={rightLegRef} position={[0.15, 0.8, 0]}>
-            <mesh position={[0, -0.34, 0]} castShadow receiveShadow material={mats.jeans}>
-              <boxGeometry args={[0.22, 0.64, 0.24]} />
+          {/* Left Leg & Cuffed Forestry Boot */}
+          <group ref={leftLegRef} position={[-0.14, 0.72, 0]}>
+            <mesh position={[0, -0.27, 0]} castShadow receiveShadow material={mats.jeans}>
+              <boxGeometry args={[0.21, 0.52, 0.23]} />
             </mesh>
-            <mesh position={[0, -0.7, 0.04]} castShadow material={mats.boots}>
-              <boxGeometry args={[0.23, 0.18, 0.32]} />
+            <mesh position={[0, -0.59, 0.03]} castShadow material={mats.boots}>
+              <boxGeometry args={[0.22, 0.18, 0.3]} />
+            </mesh>
+            <mesh position={[0, -0.695, 0.03]} material={mats.bootSole}>
+              <boxGeometry args={[0.23, 0.04, 0.32]} />
+            </mesh>
+          </group>
+
+          {/* Right Leg & Cuffed Forestry Boot */}
+          <group ref={rightLegRef} position={[0.14, 0.72, 0]}>
+            <mesh position={[0, -0.27, 0]} castShadow receiveShadow material={mats.jeans}>
+              <boxGeometry args={[0.21, 0.52, 0.23]} />
+            </mesh>
+            <mesh position={[0, -0.59, 0.03]} castShadow material={mats.boots}>
+              <boxGeometry args={[0.22, 0.18, 0.3]} />
+            </mesh>
+            <mesh position={[0, -0.695, 0.03]} material={mats.bootSole}>
+              <boxGeometry args={[0.23, 0.04, 0.32]} />
             </mesh>
           </group>
 
           {/* Left Arm */}
-          <group ref={leftArmRef} position={[-0.39, 1.44, 0]}>
-            <mesh position={[0, -0.28, 0]} castShadow material={mats.flannelRed}>
-              <boxGeometry args={[0.18, 0.56, 0.18]} />
+          <group ref={leftArmRef} position={[-0.37, 1.42, 0]}>
+            <mesh position={[0, -0.25, 0]} castShadow material={mats.flannelRed}>
+              <boxGeometry args={[0.17, 0.5, 0.17]} />
             </mesh>
-            <mesh position={[0, -0.58, 0]} castShadow material={mats.skin}>
-              <boxGeometry args={[0.15, 0.14, 0.15]} />
+            <mesh position={[0, -0.54, 0]} castShadow material={mats.skin}>
+              <boxGeometry args={[0.14, 0.13, 0.14]} />
             </mesh>
           </group>
 
-          {/* Right Arm + Lumberjack Axe */}
-          <group ref={rightArmRef} position={[0.39, 1.44, 0]}>
-            <mesh position={[0, -0.28, 0]} castShadow material={mats.flannelRed}>
-              <boxGeometry args={[0.18, 0.56, 0.18]} />
+          {/* Right Arm + Detailed Lumberjack Axe */}
+          <group ref={rightArmRef} position={[0.37, 1.42, 0]}>
+            <mesh position={[0, -0.25, 0]} castShadow material={mats.flannelRed}>
+              <boxGeometry args={[0.17, 0.5, 0.17]} />
             </mesh>
-            <mesh position={[0, -0.58, 0]} castShadow material={mats.skin}>
-              <boxGeometry args={[0.15, 0.14, 0.15]} />
+            <mesh position={[0, -0.54, 0]} castShadow material={mats.skin}>
+              <boxGeometry args={[0.14, 0.13, 0.14]} />
             </mesh>
-            {/* Axe held forward */}
-            <group position={[0, -0.58, 0.18]} rotation={[Math.PI * 0.42, 0, 0]}>
-              <mesh position={[0, 0.32, 0]} castShadow material={mats.axeHandle}>
-                <cylinderGeometry args={[0.032, 0.038, 0.92, 7]} />
+            {/* Crafted Lumberjack Axe */}
+            <group position={[0, -0.54, 0.16]} rotation={[Math.PI * 0.42, 0, 0]}>
+              {/* Hickory handle */}
+              <mesh position={[0, 0.34, 0]} castShadow material={mats.axeHandle}>
+                <cylinderGeometry args={[0.028, 0.036, 0.94, 8]} />
               </mesh>
-              <mesh position={[0, 0.68, 0.12]} castShadow material={mats.axeSteel}>
-                <boxGeometry args={[0.06, 0.22, 0.28]} />
+              {/* Dark grip wrap */}
+              <mesh position={[0, -0.02, 0]} material={mats.axeGrip}>
+                <cylinderGeometry args={[0.039, 0.041, 0.24, 8]} />
+              </mesh>
+              {/* Forged iron collar / poll */}
+              <mesh position={[0, 0.72, -0.02]} castShadow material={mats.axePoll}>
+                <boxGeometry args={[0.075, 0.15, 0.16]} />
+              </mesh>
+              {/* Sharp steel cutting blade */}
+              <mesh position={[0, 0.72, 0.14]} castShadow material={mats.axeSteel}>
+                <boxGeometry args={[0.036, 0.23, 0.2]} />
               </mesh>
             </group>
           </group>
@@ -735,10 +819,16 @@ export function PlayerCharacter() {
       <group ref={fpAxeGroupRef} visible={false}>
         <group ref={fpAxeSwingRef}>
           <mesh position={[0, 0.08, 0]} material={mats.axeHandle}>
-            <cylinderGeometry args={[0.022, 0.026, 0.62, 8]} />
+            <cylinderGeometry args={[0.02, 0.026, 0.64, 8]} />
           </mesh>
-          <mesh position={[0, 0.34, -0.09]} material={mats.axeSteel}>
-            <boxGeometry args={[0.04, 0.16, 0.22]} />
+          <mesh position={[0, -0.14, 0]} material={mats.axeGrip}>
+            <cylinderGeometry args={[0.028, 0.029, 0.18, 8]} />
+          </mesh>
+          <mesh position={[0, 0.35, 0.015]} material={mats.axePoll}>
+            <boxGeometry args={[0.052, 0.11, 0.11]} />
+          </mesh>
+          <mesh position={[0, 0.35, -0.1]} material={mats.axeSteel}>
+            <boxGeometry args={[0.024, 0.17, 0.15]} />
           </mesh>
         </group>
       </group>
