@@ -1,10 +1,10 @@
 import { useLayoutEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
-import { getTreeAssets } from '../assets/treeGeometries';
-import { SPECIES_CONFIG, TreeSpecies } from '../config/constants';
+import { getTreeAssets, LOG_SCALES, LOG_TINTS, SPECIES_PALETTES } from '../assets/treeGeometries';
+import { HALF_WORLD, SPECIES_CONFIG, TreeSpecies } from '../config/constants';
 import { audioEngine } from '../engine/audioEngine';
-import { getTerrainHeight } from '../engine/terrainMath';
+import { getTerrainGradient, getTerrainHeight } from '../engine/terrainMath';
 import {
   MAX_FALLING_TREES,
   MAX_GROUND_LOGS,
@@ -14,7 +14,6 @@ import {
   worldSim,
 } from '../engine/worldSim';
 import { useGameStore } from '../store/gameStore';
-import { SPECIES_PALETTES } from './ForestRenderer';
 
 const _zeroMatrix = new THREE.Matrix4().makeScale(0, 0, 0);
 const _mat = new THREE.Matrix4();
@@ -28,18 +27,14 @@ const _qRoll = new THREE.Quaternion();
 const _axisY = new THREE.Vector3(0, 1, 0);
 const _axisX = new THREE.Vector3(1, 0, 0);
 const _color = new THREE.Color();
+const _grad = { dhdx: 0, dhdz: 0, slope: 0 };
 
-export const LOG_TINTS: Record<TreeSpecies, THREE.Color> = {
-  [TreeSpecies.Pine]: new THREE.Color('#9a7d63'),
-  [TreeSpecies.Oak]: new THREE.Color('#b09474'),
-  [TreeSpecies.Redwood]: new THREE.Color('#b56348'),
-};
-
-export const LOG_SCALES: Record<TreeSpecies, [number, number, number]> = {
-  [TreeSpecies.Pine]: [0.95, 0.95, 0.95],
-  [TreeSpecies.Oak]: [1.02, 1.12, 1.12],
-  [TreeSpecies.Redwood]: [1.18, 1.38, 1.38],
-};
+function shortestAngleDiff(target: number, current: number): number {
+  let d = target - current;
+  while (d > Math.PI) d -= Math.PI * 2;
+  while (d < -Math.PI) d += Math.PI * 2;
+  return d;
+}
 
 export function FallingAndLogs() {
   const assets = useMemo(() => getTreeAssets(), []);
@@ -216,7 +211,7 @@ export function FallingAndLogs() {
     }
 
     // =========================================================================
-    // 2. GROUND PHYSICAL LOGS (gravity, bounce, rolling, auto-pickup)
+    // 2. GROUND PHYSICAL LOGS (gravity, bounce, downhill rolling, flat-ground stop, pickup)
     // =========================================================================
     const groundMesh = groundLogsRef.current;
     if (groundMesh) {
@@ -225,40 +220,104 @@ export function FallingAndLogs() {
       const pz = worldSim.playerPos.z;
       let canCarryMore = store.carriedLogs.length < store.shoulderCapacity;
       let visibleCount = 0;
+      const bound = HALF_WORLD - 5.0;
 
       for (let i = 0; i < MAX_GROUND_LOGS; i++) {
         const log = worldSim.groundLogs[i];
         if (!log.active) continue;
 
         log.age += dt;
+        const [sx, sy, sz] = LOG_SCALES[log.species];
+        const logRadius = 0.21 * sy;
+
         log.vy -= 18.0 * dt;
         log.x += log.vx * dt;
         log.y += log.vy * dt;
         log.z += log.vz * dt;
 
-        const floorY = getTerrainHeight(log.x, log.z) + 0.22;
+        // Keep rolling logs inside the playable map
+        if (log.x < -bound) {
+          log.x = -bound;
+          log.vx = Math.abs(log.vx) * 0.35;
+        } else if (log.x > bound) {
+          log.x = bound;
+          log.vx = -Math.abs(log.vx) * 0.35;
+        }
+        if (log.z < -bound) {
+          log.z = -bound;
+          log.vz = Math.abs(log.vz) * 0.35;
+        } else if (log.z > bound) {
+          log.z = bound;
+          log.vz = -Math.abs(log.vz) * 0.35;
+        }
+
+        const floorY = getTerrainHeight(log.x, log.z) + logRadius;
+        const onGround = log.y <= floorY + 0.03;
+
         if (log.y <= floorY) {
           log.y = floorY;
           if (Math.abs(log.vy) > 1.2) {
-            log.vy = -log.vy * 0.36;
+            log.vy = -log.vy * 0.34;
           } else {
             log.vy = 0;
           }
-          // Ground friction + realistic roll
-          const damp = Math.max(0, 1 - dt * 4.5);
-          log.vx *= damp;
-          log.vz *= damp;
+        }
+
+        if (onGround) {
+          // Sample terrain slope gradient to drive realistic downhill rolling
+          getTerrainGradient(log.x, log.z, _grad);
+
+          if (_grad.slope > 0.042) {
+            // Downhill slope acceleration along (-dhdx, -dhdz)
+            const invSlope = 1 / _grad.slope;
+            const downX = -_grad.dhdx * invSlope;
+            const downZ = -_grad.dhdz * invSlope;
+            const accel = 13.8 * _grad.slope;
+
+            log.vx += downX * accel * dt;
+            log.vz += downZ * accel * dt;
+
+            // Gentle rolling resistance on slopes + terminal velocity cap
+            const slopeDamp = Math.max(0, 1 - dt * 1.15);
+            log.vx *= slopeDamp;
+            log.vz *= slopeDamp;
+
+            const spd = Math.hypot(log.vx, log.vz);
+            if (spd > 9.5) {
+              const clampScale = 9.5 / spd;
+              log.vx *= clampScale;
+              log.vz *= clampScale;
+            }
+
+            // Smoothly orient log axis perpendicular to downhill velocity so it rolls sideways cleanly
+            if (spd > 0.35) {
+              const rollYaw = Math.atan2(log.vx, log.vz);
+              log.rotY += shortestAngleDiff(rollYaw, log.rotY) * Math.min(1, dt * 4.5);
+            }
+          } else {
+            // Flat ground: coast briefly with momentum, then stop cleanly without endless sliding
+            const flatDamp = Math.max(0, 1 - dt * 3.6);
+            log.vx *= flatDamp;
+            log.vz *= flatDamp;
+            if (Math.hypot(log.vx, log.vz) < 0.09) {
+              log.vx = 0;
+              log.vz = 0;
+            }
+          }
         }
 
         const horizSpeed = Math.hypot(log.vx, log.vz);
-        log.rollAngle += horizSpeed * dt * 2.8;
+        if (horizSpeed > 0.01) {
+          // Angular rotation coherent with physical log radius (omega = v / r)
+          log.rollAngle += (horizSpeed / logRadius) * dt;
+        }
 
-        // Auto-pickup when player walks near a settled log (after 0.35s spawn grace)
+        // Auto-pickup when player walks near (works while rolling or stopped in the valley)
         if (canCarryMore && log.age > 0.35) {
           const dx = px - log.x;
           const dz = pz - log.z;
           const distSq = dx * dx + dz * dz;
-          if (distSq < 2.25 * 2.25) {
+          if (distSq < 2.35 * 2.35) {
             const added = useGameStore.getState().pushCarriedLog(log.species);
             if (added) {
               log.active = false;
@@ -269,7 +328,6 @@ export function FallingAndLogs() {
           }
         }
 
-        const [sx, sy, sz] = LOG_SCALES[log.species];
         _pos.set(log.x, log.y, log.z);
         _euler.set(log.rollAngle, log.rotY, 0);
         _quat.setFromEuler(_euler);

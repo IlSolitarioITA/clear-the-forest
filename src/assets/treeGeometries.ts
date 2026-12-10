@@ -1,6 +1,58 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { BARK_PBR, FOLIAGE_PBR } from '../config/constants';
+import { BARK_PBR, FOLIAGE_PBR, TreeSpecies } from '../config/constants';
+
+export interface SpeciesPalette {
+  barkDark: THREE.Color;
+  barkLight: THREE.Color;
+  canopyDark: THREE.Color;
+  canopyLight: THREE.Color;
+  stumpTint: THREE.Color;
+  maxHeight: number;
+  maxRadius: number;
+}
+
+export const SPECIES_PALETTES: Record<TreeSpecies, SpeciesPalette> = {
+  [TreeSpecies.Pine]: {
+    barkDark: new THREE.Color('#4a3525'),
+    barkLight: new THREE.Color('#634732'),
+    canopyDark: new THREE.Color('#284b2c'),
+    canopyLight: new THREE.Color('#3f6b3a'),
+    stumpTint: new THREE.Color('#9e8670'),
+    maxHeight: 11.5,
+    maxRadius: 3.0,
+  },
+  [TreeSpecies.Oak]: {
+    barkDark: new THREE.Color('#5a4838'),
+    barkLight: new THREE.Color('#7a6552'),
+    canopyDark: new THREE.Color('#40662a'),
+    canopyLight: new THREE.Color('#6a8e38'),
+    stumpTint: new THREE.Color('#b09a82'),
+    maxHeight: 11.5,
+    maxRadius: 3.8,
+  },
+  [TreeSpecies.Redwood]: {
+    barkDark: new THREE.Color('#5a2d1d'),
+    barkLight: new THREE.Color('#7a3e28'),
+    canopyDark: new THREE.Color('#1f4024'),
+    canopyLight: new THREE.Color('#325b31'),
+    stumpTint: new THREE.Color('#a86b54'),
+    maxHeight: 36.0,
+    maxRadius: 6.5,
+  },
+};
+
+export const LOG_TINTS: Record<TreeSpecies, THREE.Color> = {
+  [TreeSpecies.Pine]: new THREE.Color('#9a7d63'),
+  [TreeSpecies.Oak]: new THREE.Color('#b09474'),
+  [TreeSpecies.Redwood]: new THREE.Color('#b56348'),
+};
+
+export const LOG_SCALES: Record<TreeSpecies, [number, number, number]> = {
+  [TreeSpecies.Pine]: [0.95, 0.95, 0.95],
+  [TreeSpecies.Oak]: [1.02, 1.12, 1.12],
+  [TreeSpecies.Redwood]: [1.18, 1.38, 1.38],
+};
 
 export const windUniforms = {
   uTime: { value: 0 },

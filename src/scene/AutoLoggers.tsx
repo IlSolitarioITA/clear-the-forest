@@ -2,7 +2,7 @@ import { useLayoutEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { AutoDroneModel } from '../assets/toolAndMachineMeshes';
-import { getTreeAssets } from '../assets/treeGeometries';
+import { getTreeAssets, LOG_TINTS } from '../assets/treeGeometries';
 import {
   DROPOFF_CENTER_X,
   DROPOFF_CENTER_Z,
@@ -16,7 +16,6 @@ import { damageTree, getForestData, type ForestData } from '../engine/forestData
 import { getTerrainHeight } from '../engine/terrainMath';
 import { spawnFlyingLog } from '../engine/worldSim';
 import { useGameStore } from '../store/gameStore';
-import { LOG_TINTS } from './FallingAndLogs';
 
 type DronePhase = 'seeking' | 'chopping' | 'returning';
 
@@ -42,18 +41,19 @@ const _quat = new THREE.Quaternion();
 const _euler = new THREE.Euler();
 const _scale = new THREE.Vector3();
 
-function pickNearestAvailableTree(
+function pickNearestAvailableTarget(
   forest: ForestData,
   fromX: number,
   fromZ: number,
+  includeStumps: boolean,
   claimed: Set<number>
 ): number {
   let bestIdx = -1;
   let bestDistSq = Infinity;
 
-  // Fast linear scan over TypedArray (10,000 floats takes <0.1ms and runs only when a drone needs a new tree!)
   for (let i = 0; i < forest.count; i++) {
-    if (forest.state[i] !== TreeState.Alive) continue;
+    const st = forest.state[i];
+    if (st !== TreeState.Alive && !(includeStumps && st === TreeState.Stump)) continue;
     if (claimed.has(i)) continue;
     const dx = forest.posX[i] - fromX;
     const dz = forest.posZ[i] - fromZ;
@@ -117,8 +117,10 @@ export function AutoLoggers() {
   }, [droneCount]);
 
   useFrame((state, rawDelta) => {
-    const count = useGameStore.getState().droneCount;
+    const storeState = useGameStore.getState();
+    const count = storeState.droneCount;
     if (count <= 0) return;
+    const includeStumps = storeState.gameMode === 'total';
 
     const dt = Math.min(rawDelta, 0.05);
     const t = state.clock.elapsedTime;
@@ -137,8 +139,11 @@ export function AutoLoggers() {
       let showBeam = false;
 
       if (a.phase === 'seeking') {
-        if (a.targetTreeIdx < 0 || forest.state[a.targetTreeIdx] !== TreeState.Alive) {
-          a.targetTreeIdx = pickNearestAvailableTree(forest, a.x, a.z, claimed);
+        const curSt = a.targetTreeIdx >= 0 ? forest.state[a.targetTreeIdx] : TreeState.Cleared;
+        const validTarget =
+          curSt === TreeState.Alive || (includeStumps && curSt === TreeState.Stump);
+        if (!validTarget) {
+          a.targetTreeIdx = pickNearestAvailableTarget(forest, a.x, a.z, includeStumps, claimed);
           if (a.targetTreeIdx >= 0) claimed.add(a.targetTreeIdx);
         }
 
@@ -160,7 +165,10 @@ export function AutoLoggers() {
           }
         }
       } else if (a.phase === 'chopping') {
-        if (a.targetTreeIdx < 0 || forest.state[a.targetTreeIdx] !== TreeState.Alive) {
+        const curSt = a.targetTreeIdx >= 0 ? forest.state[a.targetTreeIdx] : TreeState.Cleared;
+        const validTarget =
+          curSt === TreeState.Alive || (includeStumps && curSt === TreeState.Stump);
+        if (!validTarget) {
           a.targetTreeIdx = -1;
           a.phase = 'seeking';
         } else {
@@ -173,7 +181,7 @@ export function AutoLoggers() {
           if (a.chopTimer <= 0) {
             a.chopTimer = DRONE_CHOP_INTERVAL;
             const res = damageTree(forest, a.targetTreeIdx, DRONE_DAMAGE, tx - a.x, tz - a.z);
-            if (res && res.felled) {
+            if (res && (res.felled || res.stumpCleared)) {
               audioEngine.playDroneCutPulse();
               a.carriedSpecies = res.species;
               a.targetTreeIdx = -1;

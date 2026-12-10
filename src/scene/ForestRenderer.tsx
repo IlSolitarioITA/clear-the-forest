@@ -1,51 +1,11 @@
 import { useLayoutEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
-import { getTreeAssets, windUniforms } from '../assets/treeGeometries';
+import { getTreeAssets, SPECIES_PALETTES, windUniforms } from '../assets/treeGeometries';
 import { TOTAL_CHUNKS, TreeSpecies, TreeState } from '../config/constants';
 import { type ChunkSpeciesBuckets, type ForestData, getForestData } from '../engine/forestData';
 import { worldSim } from '../engine/worldSim';
 import { useGameStore } from '../store/gameStore';
-
-interface SpeciesPalette {
-  barkDark: THREE.Color;
-  barkLight: THREE.Color;
-  canopyDark: THREE.Color;
-  canopyLight: THREE.Color;
-  stumpTint: THREE.Color;
-  maxHeight: number;
-  maxRadius: number;
-}
-
-export const SPECIES_PALETTES: Record<TreeSpecies, SpeciesPalette> = {
-  [TreeSpecies.Pine]: {
-    barkDark: new THREE.Color('#4a3525'),
-    barkLight: new THREE.Color('#634732'),
-    canopyDark: new THREE.Color('#284b2c'),
-    canopyLight: new THREE.Color('#3f6b3a'),
-    stumpTint: new THREE.Color('#9e8670'),
-    maxHeight: 11.5,
-    maxRadius: 3.0,
-  },
-  [TreeSpecies.Oak]: {
-    barkDark: new THREE.Color('#5a4838'),
-    barkLight: new THREE.Color('#7a6552'),
-    canopyDark: new THREE.Color('#40662a'),
-    canopyLight: new THREE.Color('#6a8e38'),
-    stumpTint: new THREE.Color('#b09a82'),
-    maxHeight: 11.5,
-    maxRadius: 3.8,
-  },
-  [TreeSpecies.Redwood]: {
-    barkDark: new THREE.Color('#5a2d1d'),
-    barkLight: new THREE.Color('#7a3e28'),
-    canopyDark: new THREE.Color('#1f4024'),
-    canopyLight: new THREE.Color('#325b31'),
-    stumpTint: new THREE.Color('#a86b54'),
-    maxHeight: 36.0,
-    maxRadius: 6.5,
-  },
-};
 
 interface ChunkMeshRefs {
   trunk: THREE.InstancedMesh | null;
@@ -119,21 +79,28 @@ function ChunkSpeciesPair({
       const y = forest.posY[idx];
       const z = forest.posZ[idx];
       const s = forest.scale[idx];
-      const isAlive = forest.state[idx] === TreeState.Alive;
+      const st = forest.state[idx];
 
       _dummy.position.set(x, y, z);
       _dummy.rotation.set(forest.tiltX[idx], forest.rotY[idx], forest.tiltZ[idx]);
       _dummy.scale.setScalar(s);
       _dummy.updateMatrix();
 
-      if (isAlive) {
+      if (st === TreeState.Alive) {
         trunkMesh.setMatrixAt(i, _dummy.matrix);
         canopyMesh.setMatrixAt(i, _dummy.matrix);
         stumpMesh.setMatrixAt(i, _zeroMatrix);
-      } else {
+      } else if (st === TreeState.Stump) {
         trunkMesh.setMatrixAt(i, _zeroMatrix);
         canopyMesh.setMatrixAt(i, _zeroMatrix);
+        _dummy.rotation.set(0, forest.rotY[idx], 0);
+        _dummy.updateMatrix();
         stumpMesh.setMatrixAt(i, _dummy.matrix);
+      } else {
+        // TreeState.Cleared: completely uprooted (nothing visible)
+        trunkMesh.setMatrixAt(i, _zeroMatrix);
+        canopyMesh.setMatrixAt(i, _zeroMatrix);
+        stumpMesh.setMatrixAt(i, _zeroMatrix);
       }
 
       const tint = forest.colorTint[idx];
@@ -305,7 +272,23 @@ export function ForestRenderer() {
       worldSim.felledQueue.length = 0;
     }
 
-    // 2. Process impact shake on chopped trees (zero React state)
+    // 1b. Process uprooted stumps (Total Clearing mode): hide stump instance cleanly
+    if (worldSim.clearedQueue.length > 0) {
+      for (let q = 0; q < worldSim.clearedQueue.length; q++) {
+        const idx = worldSim.clearedQueue[q];
+        const cid = forest.chunkId[idx];
+        const sp = forest.species[idx] as TreeSpecies;
+        const lIdx = forest.localIdx[idx];
+        const pair = registryRef.current[cid]?.[sp];
+        if (!pair || !pair.stump) continue;
+
+        pair.stump.setMatrixAt(lIdx, _zeroMatrix);
+        pair.stump.instanceMatrix.needsUpdate = true;
+      }
+      worldSim.clearedQueue.length = 0;
+    }
+
+    // 2. Process impact shake on chopped trees & stumps (zero React state)
     if (worldSim.shakingTrees.size > 0) {
       for (const [idx, remaining] of worldSim.shakingTrees.entries()) {
         const next = remaining - delta;
@@ -313,29 +296,43 @@ export function ForestRenderer() {
         const sp = forest.species[idx] as TreeSpecies;
         const lIdx = forest.localIdx[idx];
         const pair = registryRef.current[cid]?.[sp];
+        const st = forest.state[idx];
 
-        if (!pair || !pair.trunk || !pair.canopy || forest.state[idx] !== TreeState.Alive) {
+        if (!pair || !pair.trunk || !pair.canopy || !pair.stump || (st !== TreeState.Alive && st !== TreeState.Stump)) {
           worldSim.shakingTrees.delete(idx);
           continue;
         }
 
         _dummy.position.set(forest.posX[idx], forest.posY[idx], forest.posZ[idx]);
         if (next <= 0) {
-          _dummy.rotation.set(forest.tiltX[idx], forest.rotY[idx], forest.tiltZ[idx]);
+          _dummy.rotation.set(
+            st === TreeState.Alive ? forest.tiltX[idx] : 0,
+            forest.rotY[idx],
+            st === TreeState.Alive ? forest.tiltZ[idx] : 0
+          );
           worldSim.shakingTrees.delete(idx);
         } else {
-          const amp = (next / 0.24) * 0.085;
+          const amp = (next / 0.24) * (st === TreeState.Stump ? 0.065 : 0.085);
           const wobble = Math.sin(next * 52) * amp;
-          _dummy.rotation.set(forest.tiltX[idx] + wobble, forest.rotY[idx], forest.tiltZ[idx] + wobble * 0.6);
+          _dummy.rotation.set(
+            (st === TreeState.Alive ? forest.tiltX[idx] : 0) + wobble,
+            forest.rotY[idx],
+            (st === TreeState.Alive ? forest.tiltZ[idx] : 0) + wobble * 0.6
+          );
           worldSim.shakingTrees.set(idx, next);
         }
         _dummy.scale.setScalar(forest.scale[idx]);
         _dummy.updateMatrix();
 
-        pair.trunk.setMatrixAt(lIdx, _dummy.matrix);
-        pair.canopy.setMatrixAt(lIdx, _dummy.matrix);
-        pair.trunk.instanceMatrix.needsUpdate = true;
-        pair.canopy.instanceMatrix.needsUpdate = true;
+        if (st === TreeState.Alive) {
+          pair.trunk.setMatrixAt(lIdx, _dummy.matrix);
+          pair.canopy.setMatrixAt(lIdx, _dummy.matrix);
+          pair.trunk.instanceMatrix.needsUpdate = true;
+          pair.canopy.instanceMatrix.needsUpdate = true;
+        } else {
+          pair.stump.setMatrixAt(lIdx, _dummy.matrix);
+          pair.stump.instanceMatrix.needsUpdate = true;
+        }
       }
     }
   });

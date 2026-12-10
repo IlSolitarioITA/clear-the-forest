@@ -14,8 +14,9 @@ import {
   WORLD_SIZE,
 } from '../config/constants';
 import { useGameStore } from '../store/gameStore';
+import { audioEngine } from './audioEngine';
 import { getTerrainHeight } from './terrainMath';
-import { spawnFallingTree, spawnLeafBurst, worldSim } from './worldSim';
+import { spawnFallingTree, spawnGroundLog, spawnLeafBurst, worldSim } from './worldSim';
 
 export interface ChunkSpeciesBuckets {
   chunkId: number;
@@ -345,8 +346,49 @@ export function querySolidTreesInRadius(
 }
 
 /**
- * Applies axe damage to a tree in the TypedArray store.
- * Triggers impact shake, leaf particles, and realistic felling + stump swap at 0 HP.
+ * O(1) spatial query for choppable targets within `radius` meters of (x, z).
+ * In 'total' mode (`includeStumps = true`), includes both Alive trees and planted Stumps.
+ */
+export function queryChoppableTargetsInRadius(
+  forest: ForestData,
+  x: number,
+  z: number,
+  radius: number,
+  includeStumps: boolean,
+  out: number[]
+): number {
+  out.length = 0;
+  const rSq = radius * radius;
+  const cellSpan = Math.ceil(radius / SPATIAL_CELL_SIZE);
+  const { gx, gz } = getGridCell(x, z, forest.gridDim);
+
+  for (let dz = -cellSpan; dz <= cellSpan; dz++) {
+    const nz = gz + dz;
+    if (nz < 0 || nz >= forest.gridDim) continue;
+    for (let dx = -cellSpan; dx <= cellSpan; dx++) {
+      const nx = gx + dx;
+      if (nx < 0 || nx >= forest.gridDim) continue;
+      let idx = forest.cellHead[nz * forest.gridDim + nx];
+      while (idx !== -1) {
+        const st = forest.state[idx];
+        if (st === TreeState.Alive || (includeStumps && st === TreeState.Stump)) {
+          const ddx = forest.posX[idx] - x;
+          const ddz = forest.posZ[idx] - z;
+          if (ddx * ddx + ddz * ddz <= rSq) {
+            out.push(idx);
+          }
+        }
+        idx = forest.nextInCell[idx];
+      }
+    }
+  }
+  return out.length;
+}
+
+/**
+ * Applies axe/chainsaw/harvester damage to an Alive tree OR (in Total Clearing mode) a Stump.
+ * - Alive -> 0 HP: falls away from cut side, leaves Stump with full maxHp, increments felledCount.
+ * - Stump -> 0 HP (Total mode): uproots stump (Cleared), spawns bonus log, increments stumpsClearedCount.
  */
 export function damageTree(
   forest: ForestData,
@@ -354,49 +396,124 @@ export function damageTree(
   damage: number,
   fallDirX: number,
   fallDirZ: number
-): { felled: boolean; hp: number; maxHp: number; species: TreeSpecies } | null {
+): {
+  felled: boolean;
+  stumpCleared: boolean;
+  hp: number;
+  maxHp: number;
+  species: TreeSpecies;
+  isStump: boolean;
+} | null {
   if (treeIdx < 0 || treeIdx >= forest.count) return null;
-  if (forest.state[treeIdx] !== TreeState.Alive) return null;
 
+  const st = forest.state[treeIdx];
   const sp = forest.species[treeIdx] as TreeSpecies;
   const x = forest.posX[treeIdx];
   const y = forest.posY[treeIdx];
   const z = forest.posZ[treeIdx];
   const s = forest.scale[treeIdx];
 
-  const nextHp = Math.max(0, forest.hp[treeIdx] - damage);
-  forest.hp[treeIdx] = nextHp;
+  if (st === TreeState.Alive) {
+    const nextHp = Math.max(0, forest.hp[treeIdx] - damage);
+    forest.hp[treeIdx] = nextHp;
 
-  if (nextHp <= 0) {
-    // Transition tree to Stump in static forest, spawn dynamic FallingTree
-    forest.state[treeIdx] = TreeState.Stump;
-    worldSim.shakingTrees.delete(treeIdx);
-    worldSim.felledQueue.push(treeIdx);
+    if (nextHp <= 0) {
+      forest.state[treeIdx] = TreeState.Stump;
+      // Stump retains the full maxHp of the original tree for Disboscamento Totale mode!
+      forest.hp[treeIdx] = forest.maxHp[treeIdx];
+      worldSim.shakingTrees.delete(treeIdx);
+      worldSim.felledQueue.push(treeIdx);
 
-    spawnFallingTree(
-      treeIdx,
-      sp,
-      x,
-      y,
-      z,
-      s,
-      forest.rotY[treeIdx],
-      forest.colorTint[treeIdx],
-      fallDirX,
-      fallDirZ
-    );
+      spawnFallingTree(
+        treeIdx,
+        sp,
+        x,
+        y,
+        z,
+        s,
+        forest.rotY[treeIdx],
+        forest.colorTint[treeIdx],
+        fallDirX,
+        fallDirZ
+      );
 
-    const crownHeight = sp === TreeSpecies.Redwood ? 14 * s : 4.5 * s;
-    spawnLeafBurst(sp, x, y + crownHeight, z, 10, 2.2 * s);
-    useGameStore.getState().incrementFelledCount();
+      const crownHeight = sp === TreeSpecies.Redwood ? 14 * s : 4.5 * s;
+      spawnLeafBurst(sp, x, y + crownHeight, z, 10, 2.2 * s);
+      useGameStore.getState().incrementFelledCount();
 
-    return { felled: true, hp: 0, maxHp: forest.maxHp[treeIdx], species: sp };
+      return {
+        felled: true,
+        stumpCleared: false,
+        hp: 0,
+        maxHp: forest.maxHp[treeIdx],
+        species: sp,
+        isStump: false,
+      };
+    }
+
+    worldSim.shakingTrees.set(treeIdx, 0.24);
+    const crownHeight = sp === TreeSpecies.Redwood ? 12 * s : 4.2 * s;
+    spawnLeafBurst(sp, x, y + crownHeight, z, 4, 1.4 * s);
+
+    return {
+      felled: false,
+      stumpCleared: false,
+      hp: nextHp,
+      maxHp: forest.maxHp[treeIdx],
+      species: sp,
+      isStump: false,
+    };
   }
 
-  // Still standing: trigger crisp hit wobble + small leaf burst
-  worldSim.shakingTrees.set(treeIdx, 0.24);
-  const crownHeight = sp === TreeSpecies.Redwood ? 12 * s : 4.2 * s;
-  spawnLeafBurst(sp, x, y + crownHeight, z, 4, 1.4 * s);
+  // Stump uprooting in Disboscamento Totale mode
+  if (st === TreeState.Stump && useGameStore.getState().gameMode === 'total') {
+    const nextHp = Math.max(0, forest.hp[treeIdx] - damage);
+    forest.hp[treeIdx] = nextHp;
 
-  return { felled: false, hp: nextHp, maxHp: forest.maxHp[treeIdx], species: sp };
+    if (nextHp <= 0) {
+      forest.state[treeIdx] = TreeState.Cleared;
+      forest.hp[treeIdx] = 0;
+      worldSim.shakingTrees.delete(treeIdx);
+      worldSim.clearedQueue.push(treeIdx);
+
+      spawnLeafBurst(sp, x, y + 0.65, z, 10, 1.4 * s);
+      // Small bonus ground log from uprooted stump
+      const angle = Math.random() * Math.PI * 2;
+      spawnGroundLog(
+        sp,
+        x + Math.cos(angle) * 0.4,
+        y + 0.65,
+        z + Math.sin(angle) * 0.4,
+        Math.cos(angle) * 1.6,
+        2.6,
+        Math.sin(angle) * 1.6,
+        angle
+      );
+      audioEngine.playTreeFallThud(false);
+      useGameStore.getState().incrementStumpsClearedCount();
+
+      return {
+        felled: false,
+        stumpCleared: true,
+        hp: 0,
+        maxHp: forest.maxHp[treeIdx],
+        species: sp,
+        isStump: true,
+      };
+    }
+
+    worldSim.shakingTrees.set(treeIdx, 0.2);
+    spawnLeafBurst(sp, x, y + 0.55, z, 3, 0.8 * s);
+
+    return {
+      felled: false,
+      stumpCleared: false,
+      hp: nextHp,
+      maxHp: forest.maxHp[treeIdx],
+      species: sp,
+      isStump: true,
+    };
+  }
+
+  return null;
 }

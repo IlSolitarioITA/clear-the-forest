@@ -89,8 +89,9 @@ export const worldSim = {
   harvesterYaw: 0.45,
   harvesterSpawned: false,
 
-  // Trees whose chunk InstancedMesh needs immediate update (felled -> stump)
+  // Trees whose chunk InstancedMesh needs immediate update (felled -> stump, or stump -> cleared)
   felledQueue: [] as number[],
+  clearedQueue: [] as number[],
 
   // Active hit-shake animations: treeIdx -> remaining seconds
   shakingTrees: new Map<number, number>(),
@@ -177,8 +178,11 @@ export function spawnFallingTree(
   fallDirZ: number
 ): void {
   const len = Math.hypot(fallDirX, fallDirZ) || 1;
-  const nx = fallDirX / len;
-  const nz = fallDirZ / len;
+  // Fall coherently away from the cut side with a small natural organic yaw variation (±0.14 rad)
+  const baseYaw = Math.atan2(fallDirX / len, fallDirZ / len);
+  const jitteredYaw = baseYaw + (Math.random() - 0.5) * 0.28;
+  const nx = Math.sin(jitteredYaw);
+  const nz = Math.cos(jitteredYaw);
 
   for (let i = 0; i < MAX_FALLING_TREES; i++) {
     const slot = worldSim.fallingTrees[i];
@@ -194,7 +198,7 @@ export function spawnFallingTree(
       slot.colorTint = colorTint;
       slot.fallDirX = nx;
       slot.fallDirZ = nz;
-      slot.fallYaw = Math.atan2(nx, nz);
+      slot.fallYaw = jitteredYaw;
       slot.fallAngle = 0.04;
       slot.fallVel = 0.35;
       slot.bounces = 0;

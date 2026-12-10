@@ -7,6 +7,7 @@ import {
   Camera,
   Coins,
   Flame,
+  Fuel,
   Gauge,
   Home,
   Save,
@@ -19,7 +20,12 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
-import { SPECIES_CONFIG } from '../config/constants';
+import {
+  HARVESTER_MAX_FUEL,
+  JERRYCAN_COST,
+  MAX_JERRYCANS,
+  SPECIES_CONFIG,
+} from '../config/constants';
 import {
   getEffectiveWoodValue,
   getHarvesterSpec,
@@ -45,6 +51,7 @@ const UPGRADE_KEYS: readonly UpgradeKey[] = [
 
 export function GameHUD() {
   const appScreen = useGameStore((s) => s.appScreen);
+  const gameMode = useGameStore((s) => s.gameMode);
   const money = useGameStore((s) => s.money);
   const carriedCount = useGameStore((s) => s.carriedLogs.length);
   const shoulderCapacity = useGameStore((s) => s.shoulderCapacity);
@@ -53,14 +60,22 @@ export function GameHUD() {
   const unlockedToolTier = useGameStore((s) => s.unlockedToolTier);
   const toolHeat = useGameStore((s) => s.toolHeat);
   const toolOverheated = useGameStore((s) => s.toolOverheated);
+  const axeStamina = useGameStore((s) => s.axeStamina);
+  const axeExhausted = useGameStore((s) => s.axeExhausted);
   const speedLevel = useGameStore((s) => s.speedLevel);
   const valueLevel = useGameStore((s) => s.valueLevel);
   const harvesterLevel = useGameStore((s) => s.harvesterLevel);
+  const harvesterFuel = useGameStore((s) => s.harvesterFuel);
+  const jerrycans = useGameStore((s) => s.jerrycans);
   const harvesterCargoCount = useGameStore((s) => s.harvesterCargo.length);
   const inHarvester = useGameStore((s) => s.inHarvester);
   const nearHarvester = useGameStore((s) => s.nearHarvester);
+  const inFuelZone = useGameStore((s) => s.inFuelZone);
+  const buyJerrycan = useGameStore((s) => s.buyJerrycan);
+  const useJerrycan = useGameStore((s) => s.useJerrycan);
   const droneCount = useGameStore((s) => s.droneCount);
   const felledCount = useGameStore((s) => s.felledCount);
+  const stumpsClearedCount = useGameStore((s) => s.stumpsClearedCount);
   const totalTrees = useGameStore((s) => s.totalTrees);
   const fps = useGameStore((s) => s.fps);
   const audioMuted = useGameStore((s) => s.audioMuted);
@@ -123,7 +138,10 @@ export function GameHUD() {
     }
   };
 
-  const percent = totalTrees > 0 ? (felledCount / totalTrees) * 100 : 0;
+  const isTotalMode = gameMode === 'total';
+  const totalGoal = isTotalMode ? totalTrees * 2 : totalTrees;
+  const totalCompleted = isTotalMode ? felledCount + stumpsClearedCount : felledCount;
+  const percent = totalGoal > 0 ? (totalCompleted / totalGoal) * 100 : 0;
   const harvesterCap = harvesterLevel > 0 ? getHarvesterSpec(harvesterLevel).cargoCapacity : 40;
   const activeCount = inHarvester ? harvesterCargoCount : carriedCount;
   const activeCap = inHarvester ? harvesterCap : shoulderCapacity;
@@ -234,12 +252,14 @@ export function GameHUD() {
               <div className="flex items-center gap-2">
                 <Trees className="h-5 w-5 text-emerald-400" />
                 <span className="text-sm font-bold tracking-wide text-white sm:text-base">
-                  Foresta Disboscata:{' '}
+                  {isTotalMode ? 'Disboscamento Totale:' : 'Foresta Disboscata:'}{' '}
                   <span className="font-mono text-emerald-400">{percent.toFixed(2)}%</span>
                 </span>
               </div>
               <span className="font-mono text-xs font-semibold text-slate-300 sm:text-sm">
-                ({formatItalianInt(felledCount)} / {formatItalianInt(totalTrees)} alberi)
+                {isTotalMode
+                  ? `(${formatItalianInt(totalCompleted)} / ${formatItalianInt(totalGoal)} • Ceppi: ${formatItalianInt(stumpsClearedCount)})`
+                  : `(${formatItalianInt(felledCount)} / ${formatItalianInt(totalTrees)} alberi)`}
               </span>
             </div>
 
@@ -347,6 +367,38 @@ export function GameHUD() {
           </div>
         )}
 
+        {inHarvester && harvesterFuel <= 0.05 && (
+          <div className="flex items-center gap-2 rounded-xl border border-rose-400/70 bg-rose-950/90 px-4 py-1.5 text-xs font-bold text-rose-200 shadow-xl backdrop-blur-md sm:text-sm">
+            <Fuel className="h-4 w-4 shrink-0 animate-pulse text-rose-400" />
+            <span>
+              Serbatoio a secco! Torna alla Stazione Carburante o premi{' '}
+              <span className="font-mono text-white">G</span> per usare una Tanica ({jerrycans})
+            </span>
+          </div>
+        )}
+
+        {inHarvester && inFuelZone && (
+          <div className="pointer-events-auto flex items-center gap-3 rounded-xl border border-emerald-400/50 bg-emerald-950/85 px-4 py-1.5 text-xs font-semibold text-emerald-200 shadow-lg backdrop-blur-md">
+            <Fuel className="h-4 w-4 text-emerald-400" />
+            <span>
+              Stazione Carburante — Rifornimento attivo ($0.60/L) • Tieni{' '}
+              <span className="font-mono font-bold text-white">R</span> o resta fermo
+            </span>
+            <button
+              type="button"
+              disabled={jerrycans >= MAX_JERRYCANS || money < JERRYCAN_COST}
+              onClick={buyJerrycan}
+              className={`ml-1 rounded-lg px-2.5 py-1 text-[11px] font-bold transition ${
+                jerrycans < MAX_JERRYCANS && money >= JERRYCAN_COST
+                  ? 'cursor-pointer bg-amber-400 text-slate-950 hover:bg-amber-300'
+                  : 'cursor-not-allowed bg-slate-800 text-slate-500'
+              }`}
+            >
+              +Tanica (${JERRYCAN_COST}) [{jerrycans}/{MAX_JERRYCANS}]
+            </button>
+          </div>
+        )}
+
         {isFull && (
           <div className="flex items-center gap-2 rounded-xl border border-amber-400/60 bg-amber-950/90 px-4 py-1.5 text-xs font-bold text-amber-200 shadow-xl backdrop-blur-md sm:text-sm">
             <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400" />
@@ -437,10 +489,50 @@ export function GameHUD() {
               <>
                 <Truck className="h-3.5 w-3.5 text-amber-400" />
                 <span className="font-semibold text-amber-300">
-                  Harvester Forestale X1 (Lv. {harvesterLevel})
+                  Harvester X1 (Lv. {harvesterLevel})
                 </span>
                 <span className="text-slate-500">•</span>
-                <span className="text-[11px] text-emerald-300">Taglio Automatico Attivo</span>
+                <div className="flex items-center gap-1.5">
+                  <Fuel
+                    className={`h-3.5 w-3.5 ${
+                      harvesterFuel <= 15
+                        ? 'animate-pulse text-rose-400'
+                        : harvesterFuel <= 35
+                          ? 'text-amber-400'
+                          : 'text-emerald-400'
+                    }`}
+                  />
+                  <div className="h-2 w-20 overflow-hidden rounded-full bg-slate-800">
+                    <div
+                      className={`h-full transition-[width] duration-100 ${
+                        harvesterFuel <= 15
+                          ? 'bg-rose-500'
+                          : harvesterFuel <= 35
+                            ? 'bg-amber-400'
+                            : 'bg-emerald-400'
+                      }`}
+                      style={{
+                        width: `${Math.round((harvesterFuel / HARVESTER_MAX_FUEL) * 100)}%`,
+                      }}
+                    />
+                  </div>
+                  <span className="font-mono text-[11px] font-bold text-slate-200">
+                    {Math.round(harvesterFuel)}%
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  disabled={jerrycans <= 0 || harvesterFuel >= HARVESTER_MAX_FUEL - 0.5}
+                  onClick={useJerrycan}
+                  className={`pointer-events-auto ml-1 rounded-md px-2 py-0.5 text-[10px] font-bold transition ${
+                    jerrycans > 0 && harvesterFuel < HARVESTER_MAX_FUEL - 0.5
+                      ? 'cursor-pointer bg-amber-400 text-slate-950 hover:bg-amber-300'
+                      : 'cursor-not-allowed bg-slate-800 text-slate-500'
+                  }`}
+                  title="Usa una tanica portatile (+35% carburante) [G]"
+                >
+                  Tanica [G]: {jerrycans}
+                </button>
               </>
             ) : (
               <>
@@ -450,6 +542,26 @@ export function GameHUD() {
                 <span className="font-mono text-[11px] text-emerald-300">
                   {currentTool.damage} dmg
                 </span>
+                {!currentTool.isChainsaw && (axeStamina < 0.98 || axeExhausted) && (
+                  <div className="ml-2 flex items-center gap-1.5 border-l border-white/15 pl-2">
+                    <span className="text-[10px] font-semibold text-slate-400">FIATO</span>
+                    <div className="h-1.5 w-16 overflow-hidden rounded-full bg-slate-800">
+                      <div
+                        className={`h-full transition-[width] duration-75 ${
+                          axeExhausted
+                            ? 'bg-rose-500'
+                            : axeStamina < 0.3
+                              ? 'bg-amber-400'
+                              : 'bg-sky-400'
+                        }`}
+                        style={{ width: `${Math.round(axeStamina * 100)}%` }}
+                      />
+                    </div>
+                    {axeExhausted && (
+                      <span className="text-[10px] font-bold text-rose-400">AFFATICATO</span>
+                    )}
+                  </div>
+                )}
                 {currentTool.isChainsaw && (toolHeat > 0.02 || toolOverheated) && (
                   <div className="ml-2 flex items-center gap-1.5 border-l border-white/15 pl-2">
                     <Flame
@@ -485,13 +597,15 @@ export function GameHUD() {
           <div className="rounded-xl border border-white/10 bg-slate-950/70 px-3.5 py-2 text-xs text-slate-300 backdrop-blur-md">
             {inHarvester ? (
               <>
-                <span className="font-semibold text-amber-300">WASD</span> Guida Cingoli
+                <span className="font-semibold text-amber-300">WASD</span> Guida
                 <span className="mx-1.5 text-slate-600">|</span>
                 <span className="font-semibold text-white">Shift</span> Turbo
                 <span className="mx-1.5 text-slate-600">|</span>
-                <span className="font-semibold text-white">Click Dx / Q-E</span> Camera
+                <span className="font-semibold text-emerald-300">R</span> Pompa
                 <span className="mx-1.5 text-slate-600">|</span>
-                <span className="font-semibold text-emerald-300">F</span> Scendi in Piedi
+                <span className="font-semibold text-amber-300">G</span> Tanica
+                <span className="mx-1.5 text-slate-600">|</span>
+                <span className="font-semibold text-sky-300">F</span> Scendi
               </>
             ) : (
               <>
@@ -517,7 +631,7 @@ export function GameHUD() {
             <div className="mb-1.5 flex items-center justify-between text-xs">
               <div className="flex items-center gap-1.5 font-bold text-white">
                 <Axe className="h-3.5 w-3.5 text-amber-400" />
-                <span>{targetCfg.label}</span>
+                <span>{targetTree.isStump ? `Ceppo di ${targetCfg.label}` : targetCfg.label}</span>
               </div>
               <span className="font-mono font-semibold text-emerald-300">
                 {targetTree.hp} / {targetTree.maxHp} HP

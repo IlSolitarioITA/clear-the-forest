@@ -31,6 +31,17 @@ export const SAWMILL_CONVEYOR_START: readonly [number, number, number] = [3.55, 
 export const SAWMILL_CONVEYOR_END: readonly [number, number, number] = [-1.85, 1.38, -2.65];
 export const SAWMILL_INTAKE_POS = SAWMILL_CONVEYOR_START;
 
+// Fuel Station Pad in clearing (west of Sawmill, near Harvester spawn)
+export const FUEL_STATION_X = -13.2;
+export const FUEL_STATION_Z = -1.2;
+export const FUEL_ZONE_HALF_W = 4.2;
+export const FUEL_ZONE_HALF_D = 3.8;
+export const HARVESTER_MAX_FUEL = 100;
+export const MAX_JERRYCANS = 5;
+export const JERRYCAN_FUEL_AMOUNT = 35; // +35% tank per portable jerrycan
+export const JERRYCAN_COST = 42; // $1.20/L (2x pump price for field autonomy)
+export const PUMP_COST_PER_LITER = 0.6; // $60 for full 100L tank at the station
+
 export const FOLIAGE_PBR = {
   roughness: 0.92,
   metalness: 0.0,
@@ -53,7 +64,10 @@ export const enum TreeState {
   Alive = 0,
   Falling = 1,
   Stump = 2,
+  Cleared = 3,
 }
+
+export type GameMode = 'classic' | 'total';
 
 export const SPECIES_CONFIG = [
   {

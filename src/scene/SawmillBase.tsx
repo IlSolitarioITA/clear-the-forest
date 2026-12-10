@@ -2,8 +2,10 @@ import { useLayoutEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import { Text } from '@react-three/drei';
 import * as THREE from 'three';
-import { getTreeAssets } from '../assets/treeGeometries';
+import { getTreeAssets, LOG_SCALES, LOG_TINTS } from '../assets/treeGeometries';
 import {
+  FUEL_STATION_X,
+  FUEL_STATION_Z,
   SAWMILL_CONVEYOR_END,
   SAWMILL_CONVEYOR_START,
   TreeSpecies,
@@ -11,7 +13,6 @@ import {
 import { getEffectiveWoodValue } from '../config/upgrades';
 import { MAX_FLYING_LOGS, worldSim } from '../engine/worldSim';
 import { useGameStore } from '../store/gameStore';
-import { LOG_SCALES, LOG_TINTS } from './FallingAndLogs';
 
 const LOG_STACK_OFFSETS: ReadonlyArray<[number, number, number]> = [
   [-1.05, 0.34, 0],
@@ -61,6 +62,7 @@ const _color = new THREE.Color();
 
 export function SawmillBase() {
   const assets = useMemo(() => getTreeAssets(), []);
+  const harvesterUnlocked = useGameStore((s) => s.harvesterLevel > 0);
 
   // Refs mutated inside useFrame (zero useState)
   const sawCarriageRef = useRef<THREE.Group>(null);
@@ -206,6 +208,25 @@ export function SawmillBase() {
         emissiveIntensity: 0.85,
         roughness: 0.4,
         metalness: 0.0,
+      }),
+      pumpRed: new THREE.MeshStandardMaterial({
+        color: '#c82828',
+        roughness: 0.62,
+        metalness: 0.18,
+        envMapIntensity: 0.28,
+      }),
+      pumpScreen: new THREE.MeshStandardMaterial({
+        color: '#a7f3d0',
+        emissive: '#10b981',
+        emissiveIntensity: 0.75,
+        roughness: 0.35,
+        metalness: 0.1,
+      }),
+      barrierWhite: new THREE.MeshStandardMaterial({
+        color: '#e2e8f0',
+        roughness: 0.85,
+        metalness: 0.0,
+        envMapIntensity: 0.2,
       }),
     };
   }, []);
@@ -1011,6 +1032,165 @@ export function SawmillBase() {
             UPGRADE
           </Text>
         </group>
+      </group>
+
+      {/* ================================================================
+          5. STAZIONE CARBURANTE (IN COSTRUZIONE -> OPERATIVA CON HARVESTER)
+         ================================================================ */}
+      <group position={[FUEL_STATION_X, 0, FUEL_STATION_Z]}>
+        {/* Concrete station pad */}
+        <mesh position={[0, 0.06, 0]} receiveShadow material={materials.concrete}>
+          <boxGeometry args={[6.4, 0.12, 5.6]} />
+        </mesh>
+
+        {!harvesterUnlocked ? (
+          /* STATE A: UNDER CONSTRUCTION (fences, materials, construction sign) */
+          <group name="fuel-station-construction">
+            {/* Perimeter orange/white construction barriers */}
+            {[
+              [0, 2.65, 0],
+              [0, -2.65, 0],
+              [-3.05, 0, Math.PI / 2],
+              [3.05, 0, Math.PI / 2],
+            ].map(([bx, bz, rot], idx) => (
+              <group key={idx} position={[bx, 0, bz]} rotation={[0, rot, 0]}>
+                <mesh position={[-1.4, 0.52, 0]} castShadow material={materials.darkSteel}>
+                  <boxGeometry args={[0.1, 0.95, 0.1]} />
+                </mesh>
+                <mesh position={[1.4, 0.52, 0]} castShadow material={materials.darkSteel}>
+                  <boxGeometry args={[0.1, 0.95, 0.1]} />
+                </mesh>
+                <mesh position={[0, 0.78, 0]} castShadow material={materials.hazardOrange}>
+                  <boxGeometry args={[3.2, 0.22, 0.08]} />
+                </mesh>
+                <mesh position={[0, 0.44, 0]} castShadow material={materials.barrierWhite}>
+                  <boxGeometry args={[3.2, 0.18, 0.08]} />
+                </mesh>
+              </group>
+            ))}
+
+            {/* Stacked construction materials (cement blocks & wood pallet) */}
+            <mesh position={[-1.4, 0.36, -0.8]} castShadow material={materials.concrete}>
+              <boxGeometry args={[1.3, 0.48, 1.0]} />
+            </mesh>
+            <mesh position={[1.2, 0.24, 0.9]} castShadow material={materials.plankWood}>
+              <boxGeometry args={[1.6, 0.24, 1.2]} />
+            </mesh>
+            <mesh position={[-1.5, 0.35, 1.1]} castShadow material={materials.steel}>
+              <cylinderGeometry args={[0.32, 0.32, 0.56, 12]} />
+            </mesh>
+
+            {/* Construction Notice Signboard */}
+            <group position={[0, 0, 2.3]}>
+              <mesh position={[-1.5, 1.15, 0]} castShadow material={materials.darkTimber}>
+                <boxGeometry args={[0.14, 2.3, 0.14]} />
+              </mesh>
+              <mesh position={[1.5, 1.15, 0]} castShadow material={materials.darkTimber}>
+                <boxGeometry args={[0.14, 2.3, 0.14]} />
+              </mesh>
+              <mesh position={[0, 1.95, 0]} castShadow material={materials.signDark}>
+                <boxGeometry args={[3.8, 1.1, 0.14]} />
+              </mesh>
+              <Text
+                position={[0, 2.18, 0.09]}
+                fontSize={0.23}
+                color="#fbbf24"
+                anchorX="center"
+                anchorY="middle"
+                fontWeight={800}
+              >
+                STAZIONE CARBURANTE
+              </Text>
+              <Text
+                position={[0, 1.88, 0.09]}
+                fontSize={0.18}
+                color="#f87171"
+                anchorX="center"
+                anchorY="middle"
+                fontWeight={700}
+              >
+                IN COSTRUZIONE
+              </Text>
+              <Text
+                position={[0, 1.62, 0.09]}
+                fontSize={0.14}
+                color="#cbd5e1"
+                anchorX="center"
+                anchorY="middle"
+              >
+                (Sblocca con Harvester)
+              </Text>
+            </group>
+          </group>
+        ) : (
+          /* STATE B: OPERATIONAL FUEL STATION (Canopy, PBR Pump, Hose & Refuel Bay) */
+          <group name="fuel-station-operational">
+            {/* Painted yellow parking bay guide lines */}
+            <mesh position={[0.6, 0.125, -2.3]} receiveShadow material={materials.hazardOrange}>
+              <boxGeometry args={[4.4, 0.02, 0.2]} />
+            </mesh>
+            <mesh position={[0.6, 0.125, 2.3]} receiveShadow material={materials.hazardOrange}>
+              <boxGeometry args={[4.4, 0.02, 0.2]} />
+            </mesh>
+
+            {/* Steel Canopy Columns & Overhead Roof */}
+            <mesh position={[-2.4, 2.0, -2.2]} castShadow material={materials.darkSteel}>
+              <boxGeometry args={[0.26, 4.0, 0.26]} />
+            </mesh>
+            <mesh position={[-2.4, 2.0, 2.2]} castShadow material={materials.darkSteel}>
+              <boxGeometry args={[0.26, 4.0, 0.26]} />
+            </mesh>
+            <mesh position={[-0.2, 4.05, 0]} castShadow receiveShadow material={materials.corrugatedRoof}>
+              <boxGeometry args={[5.8, 0.24, 5.4]} />
+            </mesh>
+            <mesh position={[2.68, 4.05, 0]} material={materials.hazardOrange}>
+              <boxGeometry args={[0.12, 0.34, 5.46]} />
+            </mesh>
+            <Text
+              position={[2.76, 4.05, 0]}
+              rotation={[0, Math.PI / 2, 0]}
+              fontSize={0.3}
+              color="#1e293b"
+              anchorX="center"
+              anchorY="middle"
+              fontWeight={800}
+            >
+              CARBURANTE [R]
+            </Text>
+
+            {/* Fuel Pump Island + PBR Dispenser + Hose & Nozzle */}
+            <group position={[-2.4, 0.12, 0]}>
+              <mesh position={[0, 0.1, 0]} castShadow receiveShadow material={materials.concrete}>
+                <boxGeometry args={[1.35, 0.2, 2.7]} />
+              </mesh>
+              {/* Main red/dark fuel dispenser housing */}
+              <mesh position={[0, 1.05, 0]} castShadow material={materials.pumpRed}>
+                <boxGeometry args={[0.78, 1.75, 0.92]} />
+              </mesh>
+              <mesh position={[0.02, 1.48, 0]} material={materials.signDark}>
+                <boxGeometry args={[0.8, 0.52, 0.72]} />
+              </mesh>
+              {/* Glowing digital fuel meter screen */}
+              <mesh position={[0.43, 1.48, 0]} material={materials.pumpScreen}>
+                <boxGeometry args={[0.02, 0.34, 0.56]} />
+              </mesh>
+              {/* Fuel hose & nozzle */}
+              <mesh position={[0.46, 0.92, 0.42]} material={materials.signDark}>
+                <cylinderGeometry args={[0.04, 0.04, 1.05, 8]} />
+              </mesh>
+              <mesh position={[0.48, 1.32, 0.42]} rotation={[0, 0, -0.4]} material={materials.steel}>
+                <boxGeometry args={[0.18, 0.08, 0.08]} />
+              </mesh>
+              {/* Reserve Jerrycan Rack beside pump */}
+              <mesh position={[0, 0.42, -0.88]} castShadow material={materials.pumpRed}>
+                <boxGeometry args={[0.32, 0.44, 0.22]} />
+              </mesh>
+              <mesh position={[0, 0.42, 0.88]} castShadow material={materials.pumpRed}>
+                <boxGeometry args={[0.32, 0.44, 0.22]} />
+              </mesh>
+            </group>
+          </group>
+        )}
       </group>
     </group>
   );

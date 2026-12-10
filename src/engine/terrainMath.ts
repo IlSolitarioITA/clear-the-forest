@@ -37,3 +37,21 @@ export function getTerrainHeight(x: number, z: number): number {
   const rawHeight = h1 + h2 + h3 + h4 + rimRise;
   return rawHeight * blend;
 }
+
+/**
+ * Computes terrain height gradient (dh/dx, dh/dz) via central finite differences.
+ * Downhill direction is (-dhdx, -dhdz).
+ */
+export function getTerrainGradient(
+  x: number,
+  z: number,
+  out: { dhdx: number; dhdz: number; slope: number }
+): void {
+  const eps = 0.65;
+  const dhdx = (getTerrainHeight(x + eps, z) - getTerrainHeight(x - eps, z)) / (2 * eps);
+  const dhdz = (getTerrainHeight(x, z + eps) - getTerrainHeight(x, z - eps)) / (2 * eps);
+  out.dhdx = dhdx;
+  out.dhdz = dhdz;
+  out.slope = Math.hypot(dhdx, dhdz);
+}
+

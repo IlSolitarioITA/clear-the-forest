@@ -9,12 +9,14 @@ import {
   Coins,
   Cpu,
   Footprints,
+  Fuel,
   Lock,
   Sparkles,
   TrendingUp,
   Wrench,
   X,
 } from 'lucide-react';
+import { JERRYCAN_COST, JERRYCAN_FUEL_AMOUNT, MAX_JERRYCANS } from '../config/constants';
 import {
   CARRY_CAPACITY_LEVELS,
   DRONE_COSTS,
@@ -84,8 +86,10 @@ export function UpgradeModal() {
   const speedLevel = useGameStore((s) => s.speedLevel);
   const valueLevel = useGameStore((s) => s.valueLevel);
   const harvesterLevel = useGameStore((s) => s.harvesterLevel);
+  const jerrycans = useGameStore((s) => s.jerrycans);
   const droneCount = useGameStore((s) => s.droneCount);
   const buyUpgrade = useGameStore((s) => s.buyUpgrade);
+  const buyJerrycan = useGameStore((s) => s.buyJerrycan);
   const equipToolTier = useGameStore((s) => s.equipToolTier);
 
   const [carouselIdx, setCarouselIdx] = useState(0);
@@ -337,32 +341,55 @@ export function UpgradeModal() {
               </div>
             </div>
 
-            <div className="mt-4 border-t border-white/10 pt-3">
+            <div className="mt-4 space-y-2 border-t border-white/10 pt-3">
               {entry.kind === 'harvester' ? (
-                harvesterNextCost === null ? (
-                  <div className="flex w-full items-center justify-center gap-2 rounded-xl border border-emerald-400/35 bg-emerald-500/15 py-2.5 text-xs font-bold text-emerald-300">
-                    <CheckCircle2 className="h-4 w-4" />
-                    Harvester Livello Massimo (Cargo 80)
-                  </div>
-                ) : (
-                  <button
-                    type="button"
-                    disabled={money < harvesterNextCost}
-                    onClick={() => handleBuy('harvester', entry.id)}
-                    className={`flex w-full items-center justify-between rounded-xl px-4 py-2.5 text-xs font-bold transition ${
-                      money >= harvesterNextCost
-                        ? 'cursor-pointer bg-amber-400 text-slate-950 hover:bg-amber-300 active:scale-[0.98]'
-                        : 'cursor-not-allowed border border-white/10 bg-slate-900/80 text-slate-500'
-                    }`}
-                  >
-                    <span>
-                      {harvesterLevel === 0
-                        ? 'Acquista Harvester (Spawna in Radura)'
-                        : `Potenzia Harvester → Lv. ${harvesterLevel + 1}`}
-                    </span>
-                    <span className="font-mono text-sm">${formatIt(harvesterNextCost)}</span>
-                  </button>
-                )
+                <>
+                  {harvesterNextCost === null ? (
+                    <div className="flex w-full items-center justify-center gap-2 rounded-xl border border-emerald-400/35 bg-emerald-500/15 py-2.5 text-xs font-bold text-emerald-300">
+                      <CheckCircle2 className="h-4 w-4" />
+                      Harvester Livello Massimo (Cargo 90)
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={money < harvesterNextCost}
+                      onClick={() => handleBuy('harvester', entry.id)}
+                      className={`flex w-full items-center justify-between rounded-xl px-4 py-2.5 text-xs font-bold transition ${
+                        money >= harvesterNextCost
+                          ? 'cursor-pointer bg-amber-400 text-slate-950 hover:bg-amber-300 active:scale-[0.98]'
+                          : 'cursor-not-allowed border border-white/10 bg-slate-900/80 text-slate-500'
+                      }`}
+                    >
+                      <span>
+                        {harvesterLevel === 0
+                          ? 'Acquista Harvester + Sblocca Pompa'
+                          : `Potenzia Harvester → Lv. ${harvesterLevel + 1}`}
+                      </span>
+                      <span className="font-mono text-sm">${formatIt(harvesterNextCost)}</span>
+                    </button>
+                  )}
+
+                  {harvesterLevel > 0 && (
+                    <button
+                      type="button"
+                      disabled={jerrycans >= MAX_JERRYCANS || money < JERRYCAN_COST}
+                      onClick={() => {
+                        if (buyJerrycan()) flashPurchase(entry.id);
+                      }}
+                      className={`flex w-full items-center justify-between rounded-xl border px-3.5 py-2 text-xs font-bold transition ${
+                        jerrycans < MAX_JERRYCANS && money >= JERRYCAN_COST
+                          ? 'cursor-pointer border-rose-400/45 bg-rose-500/15 text-rose-200 hover:bg-rose-500/25 active:scale-[0.98]'
+                          : 'cursor-not-allowed border-white/10 bg-slate-900/60 text-slate-500'
+                      }`}
+                    >
+                      <span className="flex items-center gap-1.5">
+                        <Fuel className="h-3.5 w-3.5 text-rose-400" />
+                        Tanica Portatile (+{JERRYCAN_FUEL_AMOUNT}%) [{jerrycans}/{MAX_JERRYCANS}]
+                      </span>
+                      <span className="font-mono">${JERRYCAN_COST}</span>
+                    </button>
+                  )}
+                </>
               ) : entry.kind === 'drone' ? (
                 droneNextCost === null ? (
                   <div className="flex w-full items-center justify-center gap-2 rounded-xl border border-emerald-400/35 bg-emerald-500/15 py-2.5 text-xs font-bold text-emerald-300">

@@ -12,7 +12,7 @@ import {
   Truck,
   Upload,
 } from 'lucide-react';
-import { TOTAL_TREES } from '../config/constants';
+import { TOTAL_TREES, type GameMode } from '../config/constants';
 import { getToolSpec } from '../config/upgrades';
 import { useGameStore } from '../store/gameStore';
 
@@ -44,6 +44,7 @@ export function HomePage() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [importTargetSlot, setImportTargetSlot] = useState<number>(0);
   const [confirmDeleteSlot, setConfirmDeleteSlot] = useState<number | null>(null);
+  const [newGameMode, setNewGameMode] = useState<GameMode>('classic');
   const [statusMsg, setStatusMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   if (appScreen !== 'home') return null;
@@ -111,9 +112,40 @@ export function HomePage() {
           </div>
         )}
 
+        <div className="mb-3 flex flex-wrap items-center justify-center gap-2">
+          <span className="text-xs font-semibold text-slate-300">Modalità Nuova Partita:</span>
+          <div className="inline-flex rounded-xl border border-white/15 bg-slate-950/80 p-1 backdrop-blur-md">
+            <button
+              type="button"
+              onClick={() => setNewGameMode('classic')}
+              className={`cursor-pointer rounded-lg px-3 py-1 text-xs font-bold transition ${
+                newGameMode === 'classic'
+                  ? 'bg-emerald-500 text-slate-950'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              Classica (10.000 alberi)
+            </button>
+            <button
+              type="button"
+              onClick={() => setNewGameMode('total')}
+              className={`cursor-pointer rounded-lg px-3 py-1 text-xs font-bold transition ${
+                newGameMode === 'total'
+                  ? 'bg-amber-400 text-slate-950'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              Disboscamento Totale (10k Alberi + 10k Ceppi)
+            </button>
+          </div>
+        </div>
+
         <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
           {saveSlots.map((slot) => {
-            const pct = ((slot.felledCount / TOTAL_TREES) * 100).toFixed(2);
+            const isTotal = slot.gameMode === 'total';
+            const totalUnits = isTotal ? TOTAL_TREES * 2 : TOTAL_TREES;
+            const doneUnits = isTotal ? slot.felledCount + slot.stumpsClearedCount : slot.felledCount;
+            const pct = ((doneUnits / totalUnits) * 100).toFixed(2);
             const toolName = getToolSpec(slot.unlockedToolTier).name;
             const confirming = confirmDeleteSlot === slot.slotId;
 
@@ -146,9 +178,23 @@ export function HomePage() {
                     </div>
                   ) : (
                     <div className="space-y-3">
+                      <div className="flex items-center justify-between">
+                        <span
+                          className={`rounded-md px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
+                            isTotal
+                              ? 'bg-amber-500/20 text-amber-300 ring-1 ring-amber-400/35'
+                              : 'bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-400/30'
+                          }`}
+                        >
+                          {isTotal ? 'Disboscamento Totale' : 'Modalità Classica'}
+                        </span>
+                      </div>
+
                       <div>
                         <div className="mb-1 flex items-center justify-between text-xs">
-                          <span className="font-semibold text-slate-300">Foresta Disboscata</span>
+                          <span className="font-semibold text-slate-300">
+                            {isTotal ? 'Progresso Totale' : 'Foresta Disboscata'}
+                          </span>
                           <span className="font-mono font-bold text-emerald-400">{pct}%</span>
                         </div>
                         <div className="h-2 w-full overflow-hidden rounded-full bg-slate-800">
@@ -158,7 +204,9 @@ export function HomePage() {
                           />
                         </div>
                         <div className="mt-1 font-mono text-[11px] text-slate-400">
-                          {slot.felledCount.toLocaleString('it-IT')} / 10.000 alberi
+                          {isTotal
+                            ? `${doneUnits.toLocaleString('it-IT')} / 20.000 (Alberi: ${slot.felledCount.toLocaleString('it-IT')} • Ceppi: ${slot.stumpsClearedCount.toLocaleString('it-IT')})`
+                            : `${slot.felledCount.toLocaleString('it-IT')} / 10.000 alberi`}
                         </div>
                       </div>
 
@@ -196,11 +244,11 @@ export function HomePage() {
                   {slot.empty ? (
                     <button
                       type="button"
-                      onClick={() => startNewGameInSlot(slot.slotId)}
+                      onClick={() => startNewGameInSlot(slot.slotId, newGameMode)}
                       className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-emerald-500 py-2.5 text-xs font-extrabold text-slate-950 shadow-lg transition hover:bg-emerald-400 active:scale-[0.98]"
                     >
                       <Plus className="h-4 w-4" />
-                      Nuova Partita
+                      Nuova Partita ({newGameMode === 'total' ? 'Totale' : 'Classica'})
                     </button>
                   ) : (
                     <button

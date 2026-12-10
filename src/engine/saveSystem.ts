@@ -1,4 +1,12 @@
-import { TOTAL_TREES, TreeSpecies, TreeState, type ShadowQuality } from '../config/constants';
+import {
+  HARVESTER_MAX_FUEL,
+  MAX_JERRYCANS,
+  TOTAL_TREES,
+  TreeSpecies,
+  TreeState,
+  type GameMode,
+  type ShadowQuality,
+} from '../config/constants';
 import {
   CARRY_CAPACITY_LEVELS,
   getHarvesterSpec,
@@ -13,6 +21,7 @@ import { getForestData } from './forestData';
 
 export const SAVE_SLOT_COUNT = 3;
 const SLOT_KEY_PREFIX = 'clear-the-forest-slot-';
+const SESSION_ACTIVE_SLOT_KEY = 'clear-the-forest-active-slot';
 const LEGACY_SAVE_KEY_V2 = 'clear-the-forest-save-v2';
 const LEGACY_SAVE_KEY_V1 = 'clear-the-forest-save-v1';
 const IDB_NAME = 'clear-the-forest-db';
@@ -32,8 +41,10 @@ export interface SavedGraphics {
 export interface SavedGamePayload {
   version: 2;
   slotName: string;
+  gameMode: GameMode;
   savedAt: number;
   felledCount: number;
+  stumpsClearedCount: number;
   money: number;
   carryLevel: number;
   toolTier: number;
@@ -41,6 +52,8 @@ export interface SavedGamePayload {
   speedLevel: number;
   valueLevel: number;
   harvesterLevel: number;
+  harvesterFuel: number;
+  jerrycans: number;
   droneCount: number;
   carriedLogs: TreeSpecies[];
   harvesterCargo: TreeSpecies[];
@@ -48,17 +61,22 @@ export interface SavedGamePayload {
   audioMuted: boolean;
   graphics: SavedGraphics;
   felledBitmask: string;
+  clearedBitmask: string;
 }
 
 export interface SaveSlotSummary {
   slotId: number;
   empty: boolean;
   slotName: string;
+  gameMode: GameMode;
   savedAt: number;
   felledCount: number;
+  stumpsClearedCount: number;
   money: number;
   unlockedToolTier: number;
   harvesterLevel: number;
+  harvesterFuel: number;
+  jerrycans: number;
   droneCount: number;
 }
 
@@ -166,11 +184,20 @@ export function validateAndSanitizeSave(raw: unknown, fallbackSlotId = 0): Saved
   const speedLevel = sanitizeInt(obj.speedLevel, 0, MAX_SPEED_LEVEL, 0);
   const valueLevel = sanitizeInt(obj.valueLevel, 0, MAX_VALUE_LEVEL, 0);
   const harvesterLevel = sanitizeInt(obj.harvesterLevel, 0, MAX_HARVESTER_LEVEL, 0);
+  const harvesterFuel = sanitizeFloat(obj.harvesterFuel, 0, HARVESTER_MAX_FUEL, HARVESTER_MAX_FUEL);
+  const jerrycans = sanitizeInt(obj.jerrycans, 0, MAX_JERRYCANS, 0);
   const droneCount = sanitizeInt(obj.droneCount, 0, MAX_DRONES, 0);
   const money = sanitizeInt(obj.money, 0, 999_999_999, 0);
   const felledBitmask = sanitizeBitmask(obj.felledBitmask);
+  const clearedBitmask = sanitizeBitmask(obj.clearedBitmask);
   const bitCount = countBitsInBitmask(felledBitmask);
+  const clearedBitCount = countBitsInBitmask(clearedBitmask);
   const felledCount = Math.max(bitCount, sanitizeInt(obj.felledCount, 0, TOTAL_TREES, bitCount));
+  const stumpsClearedCount = Math.max(
+    clearedBitCount,
+    sanitizeInt(obj.stumpsClearedCount, 0, felledCount, clearedBitCount)
+  );
+  const gameMode: GameMode = obj.gameMode === 'total' ? 'total' : 'classic';
 
   const shoulderCap = CARRY_CAPACITY_LEVELS[carryLevel];
   const harvesterCap = harvesterLevel > 0 ? getHarvesterSpec(harvesterLevel).cargoCapacity : 0;
@@ -181,8 +208,10 @@ export function validateAndSanitizeSave(raw: unknown, fallbackSlotId = 0): Saved
   return {
     version: 2,
     slotName,
+    gameMode,
     savedAt: sanitizeInt(obj.savedAt, 0, Date.now() + 86_400_000, Date.now()),
     felledCount,
+    stumpsClearedCount,
     money,
     carryLevel,
     toolTier,
@@ -190,6 +219,8 @@ export function validateAndSanitizeSave(raw: unknown, fallbackSlotId = 0): Saved
     speedLevel,
     valueLevel,
     harvesterLevel,
+    harvesterFuel,
+    jerrycans,
     droneCount,
     carriedLogs: sanitizeLogArray(obj.carriedLogs, shoulderCap),
     harvesterCargo: sanitizeLogArray(obj.harvesterCargo, harvesterCap),
@@ -197,6 +228,7 @@ export function validateAndSanitizeSave(raw: unknown, fallbackSlotId = 0): Saved
     audioMuted: typeof obj.audioMuted === 'boolean' ? obj.audioMuted : false,
     graphics: sanitizeGraphics(obj.graphics),
     felledBitmask,
+    clearedBitmask,
   };
 }
 
@@ -218,41 +250,89 @@ export function encodeFelledBitmask(): string {
   return btoa(binary);
 }
 
-/**
- * Resets all 10,000 trees to Alive and applies a saved felled bitmask cleanly.
- */
-export function applyFelledBitmaskToForest(base64: string): number {
+export function encodeClearedBitmask(): string {
   const forest = getForestData();
-  // First restore every tree to Alive with full HP
+  const byteLen = Math.ceil(TOTAL_TREES / 8);
+  const bytes = new Uint8Array(byteLen);
+
+  for (let i = 0; i < forest.count; i++) {
+    if (forest.state[i] === TreeState.Cleared) {
+      bytes[i >> 3] |= 1 << (i & 7);
+    }
+  }
+
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary);
+}
+
+/**
+ * Resets all 10,000 trees to Alive and applies saved felled + cleared bitmasks cleanly.
+ */
+export function applyForestBitmasks(
+  felledBase64: string,
+  clearedBase64 = ''
+): { felledCount: number; stumpsClearedCount: number } {
+  const forest = getForestData();
   for (let i = 0; i < forest.count; i++) {
     forest.state[i] = TreeState.Alive;
     forest.hp[i] = forest.maxHp[i];
   }
 
   let felledCount = 0;
-  if (!base64) return 0;
+  let stumpsClearedCount = 0;
 
-  try {
-    const binary = atob(base64);
-    const len = Math.min(binary.length, Math.ceil(TOTAL_TREES / 8));
-    for (let b = 0; b < len; b++) {
-      const byte = binary.charCodeAt(b);
-      if (byte === 0) continue;
-      for (let bit = 0; bit < 8; bit++) {
-        if ((byte & (1 << bit)) !== 0) {
-          const idx = (b << 3) + bit;
-          if (idx < forest.count) {
-            forest.state[idx] = TreeState.Stump;
-            forest.hp[idx] = 0;
-            felledCount++;
+  if (felledBase64) {
+    try {
+      const binary = atob(felledBase64);
+      const len = Math.min(binary.length, Math.ceil(TOTAL_TREES / 8));
+      for (let b = 0; b < len; b++) {
+        const byte = binary.charCodeAt(b);
+        if (byte === 0) continue;
+        for (let bit = 0; bit < 8; bit++) {
+          if ((byte & (1 << bit)) !== 0) {
+            const idx = (b << 3) + bit;
+            if (idx < forest.count) {
+              forest.state[idx] = TreeState.Stump;
+              // Stump keeps full maxHp for Total Clearing mode
+              forest.hp[idx] = forest.maxHp[idx];
+              felledCount++;
+            }
           }
         }
       }
+    } catch {
+      // ignore corrupted bitmask
     }
-  } catch {
-    return 0;
   }
-  return felledCount;
+
+  if (clearedBase64) {
+    try {
+      const binary = atob(clearedBase64);
+      const len = Math.min(binary.length, Math.ceil(TOTAL_TREES / 8));
+      for (let b = 0; b < len; b++) {
+        const byte = binary.charCodeAt(b);
+        if (byte === 0) continue;
+        for (let bit = 0; bit < 8; bit++) {
+          if ((byte & (1 << bit)) !== 0) {
+            const idx = (b << 3) + bit;
+            if (idx < forest.count) {
+              if (forest.state[idx] === TreeState.Alive) felledCount++;
+              forest.state[idx] = TreeState.Cleared;
+              forest.hp[idx] = 0;
+              stumpsClearedCount++;
+            }
+          }
+        }
+      }
+    } catch {
+      // ignore corrupted bitmask
+    }
+  }
+
+  return { felledCount, stumpsClearedCount };
 }
 
 // =============================================================================
@@ -342,11 +422,15 @@ export function listSaveSlots(): SaveSlotSummary[] {
         slotId: i,
         empty: true,
         slotName: `Slot ${i + 1} (Vuoto)`,
+        gameMode: 'classic',
         savedAt: 0,
         felledCount: 0,
+        stumpsClearedCount: 0,
         money: 0,
         unlockedToolTier: 1,
         harvesterLevel: 0,
+        harvesterFuel: HARVESTER_MAX_FUEL,
+        jerrycans: 0,
         droneCount: 0,
       });
     } else {
@@ -354,11 +438,15 @@ export function listSaveSlots(): SaveSlotSummary[] {
         slotId: i,
         empty: false,
         slotName: data.slotName,
+        gameMode: data.gameMode,
         savedAt: data.savedAt,
         felledCount: data.felledCount,
+        stumpsClearedCount: data.stumpsClearedCount,
         money: data.money,
         unlockedToolTier: data.unlockedToolTier,
         harvesterLevel: data.harvesterLevel,
+        harvesterFuel: data.harvesterFuel,
+        jerrycans: data.jerrycans,
         droneCount: data.droneCount,
       });
     }
@@ -368,15 +456,20 @@ export function listSaveSlots(): SaveSlotSummary[] {
 
 export function writeSlotToStorage(
   slotId: number,
-  partial: Omit<SavedGamePayload, 'version' | 'savedAt' | 'felledBitmask' | 'slotName'> & {
+  partial: Omit<
+    SavedGamePayload,
+    'version' | 'savedAt' | 'felledBitmask' | 'clearedBitmask' | 'slotName'
+  > & {
     slotName?: string;
   }
 ): SaveWriteResult {
   const full: SavedGamePayload = {
     version: 2,
     slotName: partial.slotName ?? `Foresta #${slotId + 1}`,
+    gameMode: partial.gameMode,
     savedAt: Date.now(),
     felledCount: partial.felledCount,
+    stumpsClearedCount: partial.stumpsClearedCount,
     money: partial.money,
     carryLevel: partial.carryLevel,
     toolTier: partial.toolTier,
@@ -384,6 +477,8 @@ export function writeSlotToStorage(
     speedLevel: partial.speedLevel,
     valueLevel: partial.valueLevel,
     harvesterLevel: partial.harvesterLevel,
+    harvesterFuel: partial.harvesterFuel,
+    jerrycans: partial.jerrycans,
     droneCount: partial.droneCount,
     carriedLogs: partial.carriedLogs,
     harvesterCargo: partial.harvesterCargo,
@@ -391,6 +486,7 @@ export function writeSlotToStorage(
     audioMuted: partial.audioMuted,
     graphics: partial.graphics,
     felledBitmask: encodeFelledBitmask(),
+    clearedBitmask: encodeClearedBitmask(),
   };
 
   void mirrorSlotToIndexedDB(slotId, full);
@@ -407,6 +503,30 @@ export function writeSlotToStorage(
         ? 'Spazio di archiviazione locale esaurito (QuotaExceededError). Usa Esporta JSON.'
         : 'Storage locale non disponibile (es. navigazione privata).',
     };
+  }
+}
+
+export function getSessionActiveSlot(): number | null {
+  try {
+    const raw = sessionStorage.getItem(SESSION_ACTIVE_SLOT_KEY);
+    if (raw === null) return null;
+    const id = Number.parseInt(raw, 10);
+    if (!Number.isInteger(id) || id < 0 || id >= SAVE_SLOT_COUNT) return null;
+    return id;
+  } catch {
+    return null;
+  }
+}
+
+export function setSessionActiveSlot(slotId: number | null): void {
+  try {
+    if (slotId === null) {
+      sessionStorage.removeItem(SESSION_ACTIVE_SLOT_KEY);
+    } else {
+      sessionStorage.setItem(SESSION_ACTIVE_SLOT_KEY, String(slotId));
+    }
+  } catch {
+    // Ignore storage error
   }
 }
 

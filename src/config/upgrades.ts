@@ -16,7 +16,11 @@ export interface ToolTierSpec {
   /** Wood hardness penetration: Pine=1.0, Oak=1.65, Redwood=2.8 */
   pierce: number;
   isChainsaw: boolean;
-  /** Heat added per cut (0..1 scale; 0 for axes) */
+  /** Arm stamina drained per axe swing (0..1; 0 for chainsaws) */
+  staminaPerSwing: number;
+  /** Arm stamina recovery per second */
+  staminaRecovery: number;
+  /** Heat added per chainsaw cut (0..1; 0 for axes) */
   heatPerCut: number;
   /** Passive cooling rate per second */
   coolRate: number;
@@ -27,12 +31,14 @@ export const TOOL_TIERS: readonly ToolTierSpec[] = [
   {
     tier: 1,
     name: 'Ascia da Boscaiolo',
-    shortDesc: 'Colpi netti su Pini; fatica su legno duro di Querce e Sequoie',
-    damage: 16,
-    cooldown: 0.46,
+    shortDesc: 'Swing completo con fatica braccia; fatica molto su Querce e Sequoie',
+    damage: 14,
+    cooldown: 0.72,
     range: 4.5,
-    pierce: 1.0,
+    pierce: 0.9,
     isChainsaw: false,
+    staminaPerSwing: 0.24,
+    staminaRecovery: 0.3,
     heatPerCut: 0,
     coolRate: 1.0,
     cost: 0,
@@ -40,12 +46,14 @@ export const TOOL_TIERS: readonly ToolTierSpec[] = [
   {
     tier: 2,
     name: 'Ascia Rinforzata',
-    shortDesc: 'Testa pesante forgiata: miglior penetrazione su Pini e Querce',
-    damage: 29,
-    cooldown: 0.4,
+    shortDesc: 'Colpi più pesanti e meno fatica; penetrazione migliorata su Pini e Querce',
+    damage: 25,
+    cooldown: 0.62,
     range: 4.9,
-    pierce: 1.4,
+    pierce: 1.32,
     isChainsaw: false,
+    staminaPerSwing: 0.19,
+    staminaRecovery: 0.34,
     heatPerCut: 0,
     coolRate: 1.0,
     cost: 90,
@@ -53,40 +61,46 @@ export const TOOL_TIERS: readonly ToolTierSpec[] = [
   {
     tier: 3,
     name: 'Motosega Compatta',
-    shortDesc: 'Taglio continuo rapido su Pini, ma si surriscalda se forzata su legno duro',
-    damage: 16,
-    cooldown: 0.21,
+    shortDesc: 'Vero salto di qualità: taglio continuo netto (~3× più rapido dell’ascia)',
+    damage: 20,
+    cooldown: 0.19,
     range: 5.2,
-    pierce: 1.55,
+    pierce: 1.75,
     isChainsaw: true,
-    heatPerCut: 0.145,
-    coolRate: 0.34,
+    staminaPerSwing: 0,
+    staminaRecovery: 1.0,
+    heatPerCut: 0.11,
+    coolRate: 0.38,
     cost: 360,
   },
   {
     tier: 4,
     name: 'Motosega Forestale Pro',
-    shortDesc: 'Alta coppia per Querce, raffreddamento potenziato e minor sforzo catena',
-    damage: 29,
-    cooldown: 0.16,
-    range: 5.6,
-    pierce: 2.25,
+    shortDesc: 'Abbatte Querce in pochi istanti con ottimo raffreddamento e ramponi Pro',
+    damage: 36,
+    cooldown: 0.14,
+    range: 5.7,
+    pierce: 2.5,
     isChainsaw: true,
-    heatPerCut: 0.092,
-    coolRate: 0.46,
+    staminaPerSwing: 0,
+    staminaRecovery: 1.0,
+    heatPerCut: 0.075,
+    coolRate: 0.5,
     cost: 1150,
   },
   {
     tier: 5,
     name: 'Motosega Turbo Industriale',
-    shortDesc: 'Bi-cilindrica con alette: abbatte Sequoie giganti con minima fatica termica',
-    damage: 54,
-    cooldown: 0.12,
-    range: 6.2,
-    pierce: 3.2,
+    shortDesc: 'Bi-cilindrica con doppia barra: divora Sequoie giganti con calore minimo',
+    damage: 68,
+    cooldown: 0.11,
+    range: 6.3,
+    pierce: 3.4,
     isChainsaw: true,
-    heatPerCut: 0.055,
-    coolRate: 0.65,
+    staminaPerSwing: 0,
+    staminaRecovery: 1.0,
+    heatPerCut: 0.048,
+    coolRate: 0.7,
     cost: 3400,
   },
 ] as const;
@@ -98,13 +112,14 @@ export interface HarvesterLevelSpec {
   cargoCapacity: number;
   cutDamage: number;
   driveSpeed: number;
+  fuelEfficiency: number; // multiplier < 1 means less fuel used
   cost: number;
 }
 
 export const HARVESTER_SPECS: readonly HarvesterLevelSpec[] = [
-  { level: 1, cargoCapacity: 40, cutDamage: 46, driveSpeed: 9.5, cost: 2800 },
-  { level: 2, cargoCapacity: 60, cutDamage: 88, driveSpeed: 11.5, cost: 6800 },
-  { level: 3, cargoCapacity: 80, cutDamage: 155, driveSpeed: 13.5, cost: 14500 },
+  { level: 1, cargoCapacity: 45, cutDamage: 65, driveSpeed: 10.2, fuelEfficiency: 1.0, cost: 2800 },
+  { level: 2, cargoCapacity: 65, cutDamage: 120, driveSpeed: 12.2, fuelEfficiency: 0.82, cost: 6800 },
+  { level: 3, cargoCapacity: 90, cutDamage: 210, driveSpeed: 14.4, fuelEfficiency: 0.65, cost: 14500 },
 ] as const;
 export const MAX_HARVESTER_LEVEL = HARVESTER_SPECS.length;
 
@@ -127,17 +142,28 @@ export function getToolSpec(tier: number): ToolTierSpec {
 export function computeEffectiveCutDamage(
   tool: ToolTierSpec,
   species: TreeSpecies,
-  currentHeat: number
-): { damage: number; resistanceRatio: number } {
+  currentHeat: number,
+  axeStamina: number
+): { damage: number; resistanceRatio: number; cooldownMult: number } {
   const hardness = SPECIES_CONFIG[species].hardness;
   const penetration = Math.min(1, tool.pierce / hardness);
+
+  if (!tool.isChainsaw) {
+    // Low arm stamina (< 30%) reduces axe damage and slows swing cadence
+    const fatigued = axeStamina < 0.3;
+    const staminaDmgFactor = fatigued ? 0.65 : 1.0;
+    const cooldownMult = fatigued ? 1.45 : 1.0;
+    const dmg = Math.max(2, Math.round(tool.damage * penetration * staminaDmgFactor));
+    return { damage: dmg, resistanceRatio: hardness / tool.pierce, cooldownMult };
+  }
+
   // Above 72% heat, chainsaw loses cutting push (strain penalty up to -35%)
   const heatFactor =
-    tool.isChainsaw && currentHeat > 0.72
+    currentHeat > 0.72
       ? Math.max(0.65, 1 - ((currentHeat - 0.72) / 0.28) * 0.35)
       : 1.0;
-  const dmg = Math.max(2, Math.round(tool.damage * penetration * heatFactor));
-  return { damage: dmg, resistanceRatio: hardness / tool.pierce };
+  const dmg = Math.max(3, Math.round(tool.damage * penetration * heatFactor));
+  return { damage: dmg, resistanceRatio: hardness / tool.pierce, cooldownMult: 1.0 };
 }
 
 export function getHarvesterSpec(level: number): HarvesterLevelSpec {

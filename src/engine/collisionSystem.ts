@@ -1,4 +1,10 @@
-import { HALF_WORLD, SPECIES_CONFIG, TreeSpecies } from '../config/constants';
+import {
+  FUEL_STATION_X,
+  FUEL_STATION_Z,
+  HALF_WORLD,
+  SPECIES_CONFIG,
+  TreeSpecies,
+} from '../config/constants';
 import { type ForestData, querySolidTreesInRadius } from './forestData';
 import { worldSim } from './worldSim';
 
@@ -182,8 +188,26 @@ export function resolvePlayerCollisions(
       resolveCircleCylinder(pos, playerRadius, c.x, c.z, c.radius);
     }
 
-    // 2b. Parked Forest Harvester solid OBB collider (when spawned in clearing)
-    if (worldSim.harvesterSpawned) {
+    // 2b. Fuel Station collider: fenced construction site when locked, compact pump island when operational
+    if (!worldSim.harvesterSpawned) {
+      resolveCircleBox(pos, playerRadius, {
+        id: 'fuel-station-construction',
+        cx: FUEL_STATION_X,
+        cz: FUEL_STATION_Z,
+        hx: 3.15,
+        hz: 2.75,
+        rotY: 0,
+      });
+    } else {
+      resolveCircleBox(pos, playerRadius, {
+        id: 'fuel-pump-island',
+        cx: FUEL_STATION_X - 2.4,
+        cz: FUEL_STATION_Z,
+        hx: 0.78,
+        hz: 1.45,
+        rotY: 0,
+      });
+      // Parked Forest Harvester solid OBB collider
       resolveCircleBox(pos, playerRadius, {
         id: 'harvester-parked',
         cx: worldSim.harvesterPos.x,

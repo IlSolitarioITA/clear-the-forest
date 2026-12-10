@@ -1,8 +1,14 @@
 import { create } from 'zustand';
 import {
+  HARVESTER_MAX_FUEL,
+  JERRYCAN_COST,
+  JERRYCAN_FUEL_AMOUNT,
+  MAX_JERRYCANS,
+  PUMP_COST_PER_LITER,
   TOTAL_TREES,
   TreeSpecies,
   type CameraMode,
+  type GameMode,
   type ShadowQuality,
 } from '../config/constants';
 import {
@@ -13,13 +19,15 @@ import {
 } from '../config/upgrades';
 import { audioEngine } from '../engine/audioEngine';
 import {
-  applyFelledBitmaskToForest,
+  applyForestBitmasks,
   deleteSlotFromStorage,
   exportSlotPayloadAsJson,
+  getSessionActiveSlot,
   importJsonIntoSlot,
   listSaveSlots,
   migrateLegacySaveIfNeeded,
   readSlotFromStorage,
+  setSessionActiveSlot,
   type SavedGraphics,
   type SaveSlotSummary,
   writeSlotToStorage,
@@ -34,6 +42,7 @@ export interface TargetTreeInfo {
   species: TreeSpecies;
   hp: number;
   maxHp: number;
+  isStump?: boolean;
 }
 
 const DEFAULT_GRAPHICS: GraphicsSettings = {
@@ -47,12 +56,25 @@ if (typeof window !== 'undefined') {
   migrateLegacySaveIfNeeded();
 }
 
+// Auto-recover active in-game session on HMR / page refresh (F5) without kicking back to Home Page
+const bootSessionSlot = typeof window !== 'undefined' ? getSessionActiveSlot() : null;
+const bootSavedData = bootSessionSlot !== null ? readSlotFromStorage(bootSessionSlot) : null;
+const bootForestCounts = bootSavedData
+  ? applyForestBitmasks(bootSavedData.felledBitmask, bootSavedData.clearedBitmask)
+  : { felledCount: 0, stumpsClearedCount: 0 };
+
+if (bootSavedData) {
+  audioEngine.setVolume(bootSavedData.audioVolume);
+  audioEngine.setMuted(bootSavedData.audioMuted);
+}
+
 function resetDynamicWorldPools() {
   worldSim.playerPos.set(0, 0, 12);
   worldSim.playerYaw = Math.PI;
   worldSim.harvesterPos.set(-11.5, 0, 11.5);
   worldSim.harvesterYaw = 0.45;
   worldSim.felledQueue.length = 0;
+  worldSim.clearedQueue.length = 0;
   worldSim.shakingTrees.clear();
   for (const f of worldSim.fallingTrees) f.active = false;
   for (const g of worldSim.groundLogs) g.active = false;
@@ -63,6 +85,7 @@ function resetDynamicWorldPools() {
 interface GameState {
   appScreen: AppScreen;
   activeSlotId: number;
+  gameMode: GameMode;
   saveSlots: SaveSlotSummary[];
   forestRevision: number;
 
@@ -72,16 +95,22 @@ interface GameState {
   shoulderCapacity: number;
   toolTier: number;
   unlockedToolTier: number;
-  toolHeat: number; // 0..1 quantized for HUD bar
+  toolHeat: number; // 0..1 quantized for chainsaw HUD bar
   toolOverheated: boolean;
+  axeStamina: number; // 0..1 quantized for axe arm stamina HUD bar
+  axeExhausted: boolean;
   speedLevel: number;
   valueLevel: number;
   harvesterLevel: number;
+  harvesterFuel: number; // 0..100
+  jerrycans: number; // 0..5 portable fuel cans
   harvesterCargo: TreeSpecies[];
   inHarvester: boolean;
   nearHarvester: boolean;
+  inFuelZone: boolean;
   droneCount: number;
   felledCount: number;
+  stumpsClearedCount: number;
   totalTrees: number;
   fps: number;
   audioVolume: number;
@@ -100,7 +129,7 @@ interface GameState {
 
   refreshSaveSlots: () => void;
   loadSlot: (slotId: number) => void;
-  startNewGameInSlot: (slotId: number) => void;
+  startNewGameInSlot: (slotId: number, mode?: GameMode) => void;
   deleteSlot: (slotId: number) => void;
   exportSlot: (slotId: number) => void;
   importIntoSlot: (slotId: number, jsonText: string) => { ok: boolean; error?: string };
@@ -112,7 +141,13 @@ interface GameState {
   setNearUpgradeKiosk: (near: boolean) => void;
   setNearHarvester: (near: boolean) => void;
   setInHarvester: (driving: boolean) => void;
+  setInFuelZone: (inZone: boolean) => void;
   setToolHeatState: (heat: number, overheated: boolean) => void;
+  setAxeStaminaState: (stamina: number, exhausted: boolean) => void;
+  consumeHarvesterFuel: (amount: number) => void;
+  refuelHarvesterAtPump: (liters: number) => boolean;
+  buyJerrycan: () => boolean;
+  useJerrycan: () => boolean;
   updateGraphics: (partial: Partial<GraphicsSettings>) => void;
   setFps: (fps: number) => void;
   setCameraMode: (mode: CameraMode) => void;
@@ -124,6 +159,7 @@ interface GameState {
   dismissStorageWarning: () => void;
   addMoney: (amount: number) => void;
   incrementFelledCount: () => void;
+  incrementStumpsClearedCount: () => void;
   pushCarriedLog: (species: TreeSpecies) => boolean;
   popCarriedLog: () => TreeSpecies | null;
   pushHarvesterLog: (species: TreeSpecies) => boolean;
@@ -140,7 +176,9 @@ let earnCounter = 0;
 
 function extractSaveFields(s: GameState) {
   return {
+    gameMode: s.gameMode,
     felledCount: s.felledCount,
+    stumpsClearedCount: s.stumpsClearedCount,
     money: s.money,
     carryLevel: s.carryLevel,
     toolTier: s.toolTier,
@@ -148,6 +186,8 @@ function extractSaveFields(s: GameState) {
     speedLevel: s.speedLevel,
     valueLevel: s.valueLevel,
     harvesterLevel: s.harvesterLevel,
+    harvesterFuel: s.harvesterFuel,
+    jerrycans: s.jerrycans,
     droneCount: s.droneCount,
     carriedLogs: s.carriedLogs,
     harvesterCargo: s.harvesterCargo,
@@ -158,32 +198,39 @@ function extractSaveFields(s: GameState) {
 }
 
 export const useGameStore = create<GameState>((set, get) => ({
-  appScreen: 'home',
-  activeSlotId: 0,
+  appScreen: bootSavedData ? 'playing' : 'home',
+  activeSlotId: bootSessionSlot ?? 0,
+  gameMode: bootSavedData ? bootSavedData.gameMode : 'classic',
   saveSlots: typeof window !== 'undefined' ? listSaveSlots() : [],
   forestRevision: 0,
 
-  money: 0,
-  carriedLogs: [],
-  carryLevel: 0,
-  shoulderCapacity: CARRY_CAPACITY_LEVELS[0],
-  toolTier: 1,
-  unlockedToolTier: 1,
+  money: bootSavedData ? bootSavedData.money : 0,
+  carriedLogs: bootSavedData ? bootSavedData.carriedLogs : [],
+  carryLevel: bootSavedData ? bootSavedData.carryLevel : 0,
+  shoulderCapacity: CARRY_CAPACITY_LEVELS[bootSavedData ? bootSavedData.carryLevel : 0],
+  toolTier: bootSavedData ? bootSavedData.toolTier : 1,
+  unlockedToolTier: bootSavedData ? bootSavedData.unlockedToolTier : 1,
   toolHeat: 0,
   toolOverheated: false,
-  speedLevel: 0,
-  valueLevel: 0,
-  harvesterLevel: 0,
-  harvesterCargo: [],
+  axeStamina: 1,
+  axeExhausted: false,
+  speedLevel: bootSavedData ? bootSavedData.speedLevel : 0,
+  valueLevel: bootSavedData ? bootSavedData.valueLevel : 0,
+  harvesterLevel: bootSavedData ? bootSavedData.harvesterLevel : 0,
+  harvesterFuel: bootSavedData ? bootSavedData.harvesterFuel : HARVESTER_MAX_FUEL,
+  jerrycans: bootSavedData ? bootSavedData.jerrycans : 0,
+  harvesterCargo: bootSavedData ? bootSavedData.harvesterCargo : [],
   inHarvester: false,
   nearHarvester: false,
-  droneCount: 0,
-  felledCount: 0,
+  inFuelZone: false,
+  droneCount: bootSavedData ? bootSavedData.droneCount : 0,
+  felledCount: bootForestCounts.felledCount,
+  stumpsClearedCount: bootForestCounts.stumpsClearedCount,
   totalTrees: TOTAL_TREES,
   fps: 60,
-  audioVolume: 0.65,
-  audioMuted: false,
-  lastSavedAt: null,
+  audioVolume: bootSavedData ? bootSavedData.audioVolume : 0.65,
+  audioMuted: bootSavedData ? bootSavedData.audioMuted : false,
+  lastSavedAt: bootSavedData ? bootSavedData.savedAt : null,
   storageWarning: null,
   settingsOpen: false,
   upgradeModalOpen: false,
@@ -193,7 +240,7 @@ export const useGameStore = create<GameState>((set, get) => ({
   pointerLocked: false,
   targetTree: null,
   lastEarned: null,
-  graphics: DEFAULT_GRAPHICS,
+  graphics: bootSavedData ? bootSavedData.graphics : DEFAULT_GRAPHICS,
 
   refreshSaveSlots: () => set({ saveSlots: listSaveSlots() }),
 
@@ -206,13 +253,18 @@ export const useGameStore = create<GameState>((set, get) => ({
     }
 
     resetDynamicWorldPools();
-    const felled = applyFelledBitmaskToForest(data.felledBitmask);
+    setSessionActiveSlot(slotId);
+    const { felledCount: felled, stumpsClearedCount: stumps } = applyForestBitmasks(
+      data.felledBitmask,
+      data.clearedBitmask
+    );
     audioEngine.setVolume(data.audioVolume);
     audioEngine.setMuted(data.audioMuted);
 
     set((s) => ({
       appScreen: 'playing',
       activeSlotId: slotId,
+      gameMode: data.gameMode,
       forestRevision: s.forestRevision + 1,
       money: data.money,
       carriedLogs: data.carriedLogs,
@@ -222,14 +274,20 @@ export const useGameStore = create<GameState>((set, get) => ({
       unlockedToolTier: data.unlockedToolTier,
       toolHeat: 0,
       toolOverheated: false,
+      axeStamina: 1,
+      axeExhausted: false,
       speedLevel: data.speedLevel,
       valueLevel: data.valueLevel,
       harvesterLevel: data.harvesterLevel,
+      harvesterFuel: data.harvesterFuel,
+      jerrycans: data.jerrycans,
       harvesterCargo: data.harvesterCargo,
       inHarvester: false,
       nearHarvester: false,
+      inFuelZone: false,
       droneCount: data.droneCount,
       felledCount: felled,
+      stumpsClearedCount: stumps,
       audioVolume: data.audioVolume,
       audioMuted: data.audioMuted,
       lastSavedAt: data.savedAt,
@@ -242,14 +300,16 @@ export const useGameStore = create<GameState>((set, get) => ({
     }));
   },
 
-  startNewGameInSlot: (slotId) => {
+  startNewGameInSlot: (slotId, mode = 'classic') => {
     audioEngine.unlock();
     resetDynamicWorldPools();
-    applyFelledBitmaskToForest('');
+    setSessionActiveSlot(slotId);
+    applyForestBitmasks('', '');
 
     set((s) => ({
       appScreen: 'playing',
       activeSlotId: slotId,
+      gameMode: mode,
       forestRevision: s.forestRevision + 1,
       money: 0,
       carriedLogs: [],
@@ -259,14 +319,20 @@ export const useGameStore = create<GameState>((set, get) => ({
       unlockedToolTier: 1,
       toolHeat: 0,
       toolOverheated: false,
+      axeStamina: 1,
+      axeExhausted: false,
       speedLevel: 0,
       valueLevel: 0,
       harvesterLevel: 0,
+      harvesterFuel: HARVESTER_MAX_FUEL,
+      jerrycans: 0,
       harvesterCargo: [],
       inHarvester: false,
       nearHarvester: false,
+      inFuelZone: false,
       droneCount: 0,
       felledCount: 0,
+      stumpsClearedCount: 0,
       lastSavedAt: Date.now(),
       settingsOpen: false,
       upgradeModalOpen: false,
@@ -300,6 +366,7 @@ export const useGameStore = create<GameState>((set, get) => ({
     if (get().appScreen === 'playing') {
       get().saveGame();
     }
+    setSessionActiveSlot(null);
     if (document.pointerLockElement) {
       document.exitPointerLock?.();
     }
@@ -349,9 +416,54 @@ export const useGameStore = create<GameState>((set, get) => ({
     if (inHarvester && document.pointerLockElement) {
       document.exitPointerLock?.();
     }
-    set({ inHarvester, ...(inHarvester ? { targetTree: null } : {}) });
+    set({ inHarvester, ...(inHarvester ? { targetTree: null } : { inFuelZone: false }) });
   },
+  setInFuelZone: (inFuelZone) => set({ inFuelZone }),
   setToolHeatState: (toolHeat, toolOverheated) => set({ toolHeat, toolOverheated }),
+  setAxeStaminaState: (axeStamina, axeExhausted) => set({ axeStamina, axeExhausted }),
+  consumeHarvesterFuel: (amount) => {
+    if (amount <= 0) return;
+    set((s) => ({
+      harvesterFuel: Math.max(0, s.harvesterFuel - amount),
+    }));
+  },
+  refuelHarvesterAtPump: (liters) => {
+    const s = get();
+    const needed = HARVESTER_MAX_FUEL - s.harvesterFuel;
+    if (needed <= 0.05) return false;
+    const toAdd = Math.min(needed, liters);
+    const cost = Math.ceil(toAdd * PUMP_COST_PER_LITER);
+    if (s.money < cost) return false;
+    set({
+      money: s.money - cost,
+      harvesterFuel: Math.min(HARVESTER_MAX_FUEL, s.harvesterFuel + toAdd),
+    });
+    return true;
+  },
+  buyJerrycan: () => {
+    const s = get();
+    if (s.harvesterLevel <= 0 || s.jerrycans >= MAX_JERRYCANS || s.money < JERRYCAN_COST) {
+      return false;
+    }
+    audioEngine.playUpgradeChime();
+    set({
+      money: s.money - JERRYCAN_COST,
+      jerrycans: s.jerrycans + 1,
+    });
+    get().saveGame();
+    return true;
+  },
+  useJerrycan: () => {
+    const s = get();
+    if (s.jerrycans <= 0 || s.harvesterFuel >= HARVESTER_MAX_FUEL - 0.5) return false;
+    audioEngine.playLogOffload();
+    set({
+      jerrycans: s.jerrycans - 1,
+      harvesterFuel: Math.min(HARVESTER_MAX_FUEL, s.harvesterFuel + JERRYCAN_FUEL_AMOUNT),
+    });
+    get().saveGame();
+    return true;
+  },
   updateGraphics: (partial) => {
     set((state) => ({
       graphics: { ...state.graphics, ...partial },
@@ -392,6 +504,10 @@ export const useGameStore = create<GameState>((set, get) => ({
   incrementFelledCount: () =>
     set((state) => ({
       felledCount: Math.min(state.totalTrees, state.felledCount + 1),
+    })),
+  incrementStumpsClearedCount: () =>
+    set((state) => ({
+      stumpsClearedCount: Math.min(state.totalTrees, state.stumpsClearedCount + 1),
     })),
   pushCarriedLog: (species) => {
     const state = get();
@@ -515,6 +631,6 @@ export const useGameStore = create<GameState>((set, get) => ({
   },
   resetGame: () => {
     const s = get();
-    s.startNewGameInSlot(s.activeSlotId);
+    s.startNewGameInSlot(s.activeSlotId, s.gameMode);
   },
 }));

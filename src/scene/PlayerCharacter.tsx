@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { AxeModel, ChainsawModel } from '../assets/toolAndMachineMeshes';
-import { getTreeAssets } from '../assets/treeGeometries';
+import { getTreeAssets, LOG_SCALES, LOG_TINTS } from '../assets/treeGeometries';
 import {
   DROPOFF_CENTER_X,
   DROPOFF_CENTER_Z,
@@ -10,6 +10,7 @@ import {
   DROPOFF_HALF_W,
   SAWMILL_INTAKE_POS,
   TreeSpecies,
+  TreeState,
 } from '../config/constants';
 import {
   computeEffectiveCutDamage,
@@ -18,11 +19,14 @@ import {
 } from '../config/upgrades';
 import { audioEngine } from '../engine/audioEngine';
 import { resolvePlayerCollisions } from '../engine/collisionSystem';
-import { damageTree, getForestData, queryTreesInRadius } from '../engine/forestData';
+import {
+  damageTree,
+  getForestData,
+  queryChoppableTargetsInRadius,
+} from '../engine/forestData';
 import { getTerrainHeight } from '../engine/terrainMath';
 import { MAX_GROUND_LOGS, spawnFlyingLog, worldSim } from '../engine/worldSim';
 import { useGameStore } from '../store/gameStore';
-import { LOG_SCALES, LOG_TINTS } from './FallingAndLogs';
 
 const MAX_SHOULDER_VISUAL = 40;
 const WALK_SPEED = 6.8;
@@ -93,6 +97,10 @@ export function PlayerCharacter() {
   const toolOverheatedRef = useRef(false);
   const lastSyncedHeatRef = useRef(-1);
   const lastSyncedOverheatRef = useRef(false);
+  const axeStaminaRef = useRef(1);
+  const axeExhaustedRef = useRef(false);
+  const lastSyncedStaminaRef = useRef(-1);
+  const lastSyncedExhaustedRef = useRef(false);
 
   // Shared matte PBR materials for the stylized lumberjack & evolved tools
   const mats = useMemo(
@@ -118,6 +126,18 @@ export function PlayerCharacter() {
       jeans: new THREE.MeshStandardMaterial({
         color: '#2b4769',
         roughness: 0.93,
+        metalness: 0.0,
+        envMapIntensity: 0.18,
+      }),
+      jeansPatch: new THREE.MeshStandardMaterial({
+        color: '#223854',
+        roughness: 0.94,
+        metalness: 0.0,
+        envMapIntensity: 0.16,
+      }),
+      workGlove: new THREE.MeshStandardMaterial({
+        color: '#8c6239',
+        roughness: 0.92,
         metalness: 0.0,
         envMapIntensity: 0.18,
       }),
@@ -519,12 +539,14 @@ export function PlayerCharacter() {
       store.setNearHarvester(nearHarv);
     }
 
-    // Query nearby living trees for chopping target selection using live tool.range
-    const nearCount = queryTreesInRadius(
+    // Query nearby choppable targets (Alive trees + Stumps in Disboscamento Totale mode)
+    const includeStumps = store.gameMode === 'total';
+    const nearCount = queryChoppableTargetsInRadius(
       forest,
       worldSim.playerPos.x,
       worldSim.playerPos.z,
       tool.range,
+      includeStumps,
       _nearbyBuf
     );
 
@@ -572,7 +594,9 @@ export function PlayerCharacter() {
       }
     }
 
-    const targetKey = bestIdx >= 0 ? `${bestIdx}:${Math.ceil(forest.hp[bestIdx])}` : '';
+    const bestIsStump = bestIdx >= 0 && forest.state[bestIdx] === TreeState.Stump;
+    const targetKey =
+      bestIdx >= 0 ? `${bestIdx}:${bestIsStump ? 's' : 't'}:${Math.ceil(forest.hp[bestIdx])}` : '';
     if (targetKey !== lastTargetKeyRef.current) {
       lastTargetKeyRef.current = targetKey;
       if (bestIdx >= 0) {
@@ -581,28 +605,38 @@ export function PlayerCharacter() {
           species: forest.species[bestIdx] as TreeSpecies,
           hp: Math.ceil(forest.hp[bestIdx]),
           maxHp: Math.ceil(forest.maxHp[bestIdx]),
+          isStump: bestIsStump,
         });
       } else {
         store.setTargetTree(null);
       }
     }
 
-    // 5. Chopping / Chainsawing with Wood Hardness Resistance & Chainsaw Overheat
+    // 5. Chopping / Chainsawing with Axe Stamina (no spam!) & Chainsaw Overheat
     chopCooldownRef.current = Math.max(0, chopCooldownRef.current - dt);
-    swingAnimRef.current = Math.max(0, swingAnimRef.current - dt * 3.4);
+    const swingDecay = tool.isChainsaw ? 3.4 : 1.0 / Math.max(0.35, tool.cooldown * 0.92);
+    swingAnimRef.current = Math.max(0, swingAnimRef.current - dt * swingDecay);
 
     const wantsChop = (mouseDownLeftRef.current || keys.has('KeyF')) && !modalOpen;
 
-    // Passive cooling for chainsaws (faster when idle, mandatory until < 35% when overheated)
+    // Passive thermal cooling for chainsaws vs arm stamina recovery for axes
     if (tool.isChainsaw) {
       const coolingMult = toolOverheatedRef.current ? 0.85 : wantsChop ? 0.18 : 1.0;
       toolHeatRef.current = Math.max(0, toolHeatRef.current - tool.coolRate * coolingMult * dt);
       if (toolOverheatedRef.current && toolHeatRef.current <= 0.35) {
         toolOverheatedRef.current = false;
       }
+      axeStaminaRef.current = 1;
+      axeExhaustedRef.current = false;
     } else {
       toolHeatRef.current = 0;
       toolOverheatedRef.current = false;
+      // Stamina recovers faster when resting between swings
+      const recMult = swingAnimRef.current > 0.15 ? 0.28 : 1.0;
+      axeStaminaRef.current = Math.min(1, axeStaminaRef.current + tool.staminaRecovery * recMult * dt);
+      if (axeExhaustedRef.current && axeStaminaRef.current >= 0.3) {
+        axeExhaustedRef.current = false;
+      }
     }
 
     // Continuous 2-stroke chainsaw audio modulation (idle / rev / loaded / overheated)
@@ -614,21 +648,22 @@ export function PlayerCharacter() {
       tool.tier
     );
 
-    if (wantsChop && chopCooldownRef.current <= 0 && !toolOverheatedRef.current) {
-      chopCooldownRef.current = tool.cooldown;
-      swingAnimRef.current = 1.0;
+    const blockedByFatigue = tool.isChainsaw ? toolOverheatedRef.current : axeExhaustedRef.current;
 
+    if (wantsChop && chopCooldownRef.current <= 0 && !blockedByFatigue) {
       if (bestIdx >= 0) {
         const sp = forest.species[bestIdx] as TreeSpecies;
-        const { damage: effDmg, resistanceRatio } = computeEffectiveCutDamage(
-          tool,
-          sp,
-          toolHeatRef.current
-        );
+        const {
+          damage: effDmg,
+          resistanceRatio,
+          cooldownMult,
+        } = computeEffectiveCutDamage(tool, sp, toolHeatRef.current, axeStaminaRef.current);
+
+        chopCooldownRef.current = tool.cooldown * cooldownMult;
+        swingAnimRef.current = 1.0;
 
         if (tool.isChainsaw) {
           audioEngine.playChainsawCut(tool.tier);
-          // Hardwood above tool's pierce builds heat faster
           const heatGain = tool.heatPerCut * Math.max(0.85, Math.min(1.65, resistanceRatio));
           toolHeatRef.current = Math.min(1, toolHeatRef.current + heatGain);
           if (toolHeatRef.current >= 1) {
@@ -638,6 +673,12 @@ export function PlayerCharacter() {
           }
         } else {
           audioEngine.playAxeChop();
+          const staminaDrain = tool.staminaPerSwing * Math.max(0.95, Math.min(1.45, resistanceRatio));
+          axeStaminaRef.current = Math.max(0, axeStaminaRef.current - staminaDrain);
+          if (axeStaminaRef.current <= 0.01) {
+            axeExhaustedRef.current = true;
+            audioEngine.playWarningBeep();
+          }
         }
 
         const dx = forest.posX[bestIdx] - worldSim.playerPos.x;
@@ -647,23 +688,28 @@ export function PlayerCharacter() {
         }
         const res = damageTree(forest, bestIdx, effDmg, dx, dz);
         if (res) {
-          if (res.felled) {
+          if (res.felled || res.stumpCleared) {
             lastTargetKeyRef.current = '';
             store.setTargetTree(null);
           } else {
-            lastTargetKeyRef.current = `${bestIdx}:${Math.ceil(res.hp)}`;
+            lastTargetKeyRef.current = `${bestIdx}:${res.isStump ? 's' : 't'}:${Math.ceil(res.hp)}`;
             store.setTargetTree({
               treeIdx: bestIdx,
               species: res.species,
               hp: Math.ceil(res.hp),
               maxHp: Math.ceil(res.maxHp),
+              isStump: res.isStump,
             });
           }
         }
+      } else {
+        // Air swing still respects full swing cooldown
+        chopCooldownRef.current = tool.cooldown;
+        swingAnimRef.current = 1.0;
       }
     }
 
-    // Quantized heat sync to HUD (only triggers React update every 5% change or overheat flip)
+    // Quantized heat & stamina sync to HUD (zero per-frame React re-renders)
     const quantizedHeat = Math.round(toolHeatRef.current * 20) / 20;
     if (
       quantizedHeat !== lastSyncedHeatRef.current ||
@@ -672,6 +718,16 @@ export function PlayerCharacter() {
       lastSyncedHeatRef.current = quantizedHeat;
       lastSyncedOverheatRef.current = toolOverheatedRef.current;
       store.setToolHeatState(quantizedHeat, toolOverheatedRef.current);
+    }
+
+    const quantizedStamina = Math.round(axeStaminaRef.current * 20) / 20;
+    if (
+      quantizedStamina !== lastSyncedStaminaRef.current ||
+      axeExhaustedRef.current !== lastSyncedExhaustedRef.current
+    ) {
+      lastSyncedStaminaRef.current = quantizedStamina;
+      lastSyncedExhaustedRef.current = axeExhaustedRef.current;
+      store.setAxeStaminaState(quantizedStamina, axeExhaustedRef.current);
     }
 
     // 6. Sawmill Drop-Off Zone unloading (scales speed slightly for larger stacks)
@@ -868,91 +924,160 @@ export function PlayerCharacter() {
       {/* 3rd-Person Playable Lumberjack + Dynamic Shoulder Log Stack */}
       <group ref={playerGroupRef} name="player-character">
         <group ref={bodyMeshGroupRef}>
-          {/* Torso */}
+          {/* Tailored Flannel Work Jacket Torso */}
           <mesh position={[0, 1.18, 0]} castShadow receiveShadow material={mats.flannelRed}>
-            <boxGeometry args={[0.56, 0.68, 0.3]} />
+            <boxGeometry args={[0.54, 0.66, 0.29]} />
           </mesh>
+          {/* Upper shoulder yoke */}
           <mesh position={[0, 1.44, 0]} castShadow material={mats.flannelYoke}>
-            <boxGeometry args={[0.59, 0.16, 0.32]} />
+            <boxGeometry args={[0.58, 0.14, 0.31]} />
           </mesh>
-          <mesh position={[0, 1.54, 0]} material={mats.skin}>
-            <cylinderGeometry args={[0.09, 0.1, 0.12, 8]} />
+          {/* Turned-down shirt collar lapels */}
+          <mesh position={[-0.1, 1.515, 0.06]} rotation={[0.18, 0, -0.22]} material={mats.flannelYoke}>
+            <boxGeometry args={[0.14, 0.06, 0.18]} />
           </mesh>
-          <mesh position={[0, 0.84, 0]} castShadow material={mats.flannelDark}>
-            <boxGeometry args={[0.58, 0.09, 0.32]} />
+          <mesh position={[0.1, 1.515, 0.06]} rotation={[0.18, 0, 0.22]} material={mats.flannelYoke}>
+            <boxGeometry args={[0.14, 0.06, 0.18]} />
+          </mesh>
+          {/* Chest work pockets with flaps */}
+          <mesh position={[-0.14, 1.24, 0.155]} material={mats.flannelYoke}>
+            <boxGeometry args={[0.13, 0.14, 0.025]} />
+          </mesh>
+          <mesh position={[0.14, 1.24, 0.155]} material={mats.flannelYoke}>
+            <boxGeometry args={[0.13, 0.14, 0.025]} />
+          </mesh>
+          {/* Center button placket */}
+          <mesh position={[0, 1.18, 0.152]} material={mats.flannelDark}>
+            <boxGeometry args={[0.04, 0.62, 0.014]} />
+          </mesh>
+          {/* Neck */}
+          <mesh position={[0, 1.55, 0]} material={mats.skin}>
+            <cylinderGeometry args={[0.085, 0.095, 0.12, 10]} />
+          </mesh>
+          {/* Leather work belt & brass buckle */}
+          <mesh position={[0, 0.84, 0]} castShadow material={mats.boots}>
+            <boxGeometry args={[0.57, 0.095, 0.315]} />
           </mesh>
           <mesh position={[0, 0.84, 0.165]} material={mats.beltBuckle}>
-            <boxGeometry args={[0.1, 0.075, 0.02]} />
+            <boxGeometry args={[0.11, 0.08, 0.025]} />
           </mesh>
+          {/* Pelvis / hip connector */}
           <mesh position={[0, 0.74, 0]} castShadow material={mats.jeans}>
-            <boxGeometry args={[0.52, 0.14, 0.28]} />
+            <boxGeometry args={[0.51, 0.14, 0.275]} />
           </mesh>
 
-          {/* Head & Clean Forestry Beanie */}
+          {/* Harmonious Head, Sculpted Beard, Brows & Cuffed Forestry Beanie */}
           <group position={[0, 1.72, 0]}>
+            {/* Main head */}
             <mesh castShadow receiveShadow material={mats.skin}>
-              <boxGeometry args={[0.34, 0.32, 0.34]} />
+              <boxGeometry args={[0.32, 0.32, 0.31]} />
             </mesh>
-            <mesh position={[0, -0.09, 0.175]} material={mats.beard}>
-              <boxGeometry args={[0.3, 0.14, 0.03]} />
+            {/* Ears */}
+            <mesh position={[-0.17, 0.0, -0.01]} material={mats.skin}>
+              <boxGeometry args={[0.04, 0.09, 0.07]} />
             </mesh>
-            <mesh position={[-0.075, 0.03, 0.172]} material={mats.flannelDark}>
-              <boxGeometry args={[0.045, 0.045, 0.015]} />
+            <mesh position={[0.17, 0.0, -0.01]} material={mats.skin}>
+              <boxGeometry args={[0.04, 0.09, 0.07]} />
             </mesh>
-            <mesh position={[0.075, 0.03, 0.172]} material={mats.flannelDark}>
-              <boxGeometry args={[0.045, 0.045, 0.015]} />
+            {/* Nose */}
+            <mesh position={[0, -0.005, 0.165]} material={mats.skin}>
+              <boxGeometry args={[0.055, 0.065, 0.035]} />
             </mesh>
+            {/* Sculpted lower beard + jaw wrap */}
+            <mesh position={[0, -0.1, 0.158]} material={mats.beard}>
+              <boxGeometry args={[0.28, 0.13, 0.045]} />
+            </mesh>
+            <mesh position={[0, -0.16, 0.05]} material={mats.beard}>
+              <boxGeometry args={[0.28, 0.04, 0.22]} />
+            </mesh>
+            {/* Eyes & eyebrows */}
+            <mesh position={[-0.075, 0.04, 0.158]} material={mats.flannelDark}>
+              <boxGeometry args={[0.042, 0.042, 0.015]} />
+            </mesh>
+            <mesh position={[0.075, 0.04, 0.158]} material={mats.flannelDark}>
+              <boxGeometry args={[0.042, 0.042, 0.015]} />
+            </mesh>
+            <mesh position={[-0.075, 0.082, 0.16]} material={mats.beard}>
+              <boxGeometry args={[0.065, 0.022, 0.018]} />
+            </mesh>
+            <mesh position={[0.075, 0.082, 0.16]} material={mats.beard}>
+              <boxGeometry args={[0.065, 0.022, 0.018]} />
+            </mesh>
+
+            {/* Well-Modeled Folded-Cuff Forestry Beanie (zero overlap with forehead) */}
             <mesh position={[0, 0.185, 0]} castShadow material={mats.beanieRim}>
-              <boxGeometry args={[0.37, 0.07, 0.37]} />
+              <boxGeometry args={[0.36, 0.075, 0.35]} />
             </mesh>
             <mesh position={[0, 0.265, -0.01]} castShadow material={mats.beanie}>
-              <boxGeometry args={[0.33, 0.11, 0.33]} />
+              <boxGeometry args={[0.31, 0.1, 0.3]} />
+            </mesh>
+            <mesh position={[0, 0.325, -0.02]} material={mats.beanieRim}>
+              <sphereGeometry args={[0.052, 8, 8]} />
             </mesh>
           </group>
 
-          {/* Left Leg */}
+          {/* Left Leg (Work Trousers + Knee Patch + Contoured Leather Boot) */}
           <group ref={leftLegRef} position={[-0.14, 0.72, 0]}>
-            <mesh position={[0, -0.27, 0]} castShadow receiveShadow material={mats.jeans}>
-              <boxGeometry args={[0.21, 0.52, 0.23]} />
+            <mesh position={[0, -0.26, 0]} castShadow receiveShadow material={mats.jeans}>
+              <boxGeometry args={[0.205, 0.5, 0.225]} />
             </mesh>
-            <mesh position={[0, -0.59, 0.03]} castShadow material={mats.boots}>
-              <boxGeometry args={[0.22, 0.18, 0.3]} />
+            <mesh position={[0, -0.25, 0.116]} material={mats.jeansPatch}>
+              <boxGeometry args={[0.15, 0.15, 0.015]} />
             </mesh>
-            <mesh position={[0, -0.695, 0.03]} material={mats.bootSole}>
-              <boxGeometry args={[0.23, 0.04, 0.32]} />
+            {/* Boot ankle cuff + vamp + rugged sole */}
+            <mesh position={[0, -0.54, 0]} castShadow material={mats.boots}>
+              <boxGeometry args={[0.215, 0.14, 0.24]} />
+            </mesh>
+            <mesh position={[0, -0.63, 0.045]} castShadow material={mats.boots}>
+              <boxGeometry args={[0.21, 0.11, 0.31]} />
+            </mesh>
+            <mesh position={[0, -0.7, 0.045]} material={mats.bootSole}>
+              <boxGeometry args={[0.225, 0.04, 0.33]} />
             </mesh>
           </group>
 
-          {/* Right Leg */}
+          {/* Right Leg (Work Trousers + Knee Patch + Contoured Leather Boot) */}
           <group ref={rightLegRef} position={[0.14, 0.72, 0]}>
-            <mesh position={[0, -0.27, 0]} castShadow receiveShadow material={mats.jeans}>
-              <boxGeometry args={[0.21, 0.52, 0.23]} />
+            <mesh position={[0, -0.26, 0]} castShadow receiveShadow material={mats.jeans}>
+              <boxGeometry args={[0.205, 0.5, 0.225]} />
             </mesh>
-            <mesh position={[0, -0.59, 0.03]} castShadow material={mats.boots}>
-              <boxGeometry args={[0.22, 0.18, 0.3]} />
+            <mesh position={[0, -0.25, 0.116]} material={mats.jeansPatch}>
+              <boxGeometry args={[0.15, 0.15, 0.015]} />
             </mesh>
-            <mesh position={[0, -0.695, 0.03]} material={mats.bootSole}>
-              <boxGeometry args={[0.23, 0.04, 0.32]} />
+            <mesh position={[0, -0.54, 0]} castShadow material={mats.boots}>
+              <boxGeometry args={[0.215, 0.14, 0.24]} />
             </mesh>
-          </group>
-
-          {/* Left Arm */}
-          <group ref={leftArmRef} position={[-0.37, 1.42, 0]}>
-            <mesh position={[0, -0.25, 0]} castShadow material={mats.flannelRed}>
-              <boxGeometry args={[0.17, 0.5, 0.17]} />
+            <mesh position={[0, -0.63, 0.045]} castShadow material={mats.boots}>
+              <boxGeometry args={[0.21, 0.11, 0.31]} />
             </mesh>
-            <mesh position={[0, -0.54, 0]} castShadow material={mats.skin}>
-              <boxGeometry args={[0.14, 0.13, 0.14]} />
+            <mesh position={[0, -0.7, 0.045]} material={mats.bootSole}>
+              <boxGeometry args={[0.225, 0.04, 0.33]} />
             </mesh>
           </group>
 
-          {/* Right Arm + Evolved Tool (Tier 1-2 Axe, Tier 3-5 Chainsaw) */}
-          <group ref={rightArmRef} position={[0.37, 1.42, 0]}>
-            <mesh position={[0, -0.25, 0]} castShadow material={mats.flannelRed}>
-              <boxGeometry args={[0.17, 0.5, 0.17]} />
+          {/* Left Arm + Cuffed Sleeve + Leather Work Glove */}
+          <group ref={leftArmRef} position={[-0.365, 1.42, 0]}>
+            <mesh position={[0, -0.23, 0]} castShadow material={mats.flannelRed}>
+              <boxGeometry args={[0.165, 0.46, 0.165]} />
             </mesh>
-            <mesh position={[0, -0.54, 0]} castShadow material={mats.skin}>
-              <boxGeometry args={[0.14, 0.13, 0.14]} />
+            <mesh position={[0, -0.46, 0]} material={mats.flannelYoke}>
+              <boxGeometry args={[0.175, 0.06, 0.175]} />
+            </mesh>
+            <mesh position={[0, -0.54, 0]} castShadow material={mats.workGlove}>
+              <boxGeometry args={[0.145, 0.13, 0.145]} />
+            </mesh>
+          </group>
+
+          {/* Right Arm + Cuffed Sleeve + Leather Work Glove + Evolved Tool */}
+          <group ref={rightArmRef} position={[0.365, 1.42, 0]}>
+            <mesh position={[0, -0.23, 0]} castShadow material={mats.flannelRed}>
+              <boxGeometry args={[0.165, 0.46, 0.165]} />
+            </mesh>
+            <mesh position={[0, -0.46, 0]} material={mats.flannelYoke}>
+              <boxGeometry args={[0.175, 0.06, 0.175]} />
+            </mesh>
+            <mesh position={[0, -0.54, 0]} castShadow material={mats.workGlove}>
+              <boxGeometry args={[0.145, 0.13, 0.145]} />
             </mesh>
 
             <group ref={handToolRef}>

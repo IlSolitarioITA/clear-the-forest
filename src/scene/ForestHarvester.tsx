@@ -2,24 +2,28 @@ import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { HarvesterModel } from '../assets/toolAndMachineMeshes';
-import { getTreeAssets } from '../assets/treeGeometries';
+import { getTreeAssets, LOG_SCALES, LOG_TINTS } from '../assets/treeGeometries';
 import {
   DROPOFF_CENTER_X,
   DROPOFF_CENTER_Z,
   DROPOFF_HALF_D,
   DROPOFF_HALF_W,
+  FUEL_STATION_X,
+  FUEL_STATION_Z,
+  FUEL_ZONE_HALF_D,
+  FUEL_ZONE_HALF_W,
   HALF_WORLD,
+  HARVESTER_MAX_FUEL,
   SAWMILL_INTAKE_POS,
   TreeSpecies,
 } from '../config/constants';
 import { getHarvesterSpec } from '../config/upgrades';
 import { audioEngine } from '../engine/audioEngine';
 import { STATIC_BOX_COLLIDERS } from '../engine/collisionSystem';
-import { damageTree, getForestData, queryTreesInRadius } from '../engine/forestData';
+import { damageTree, getForestData, queryChoppableTargetsInRadius } from '../engine/forestData';
 import { getTerrainHeight } from '../engine/terrainMath';
 import { spawnFlyingLog, worldSim } from '../engine/worldSim';
 import { useGameStore } from '../store/gameStore';
-import { LOG_SCALES, LOG_TINTS } from './FallingAndLogs';
 
 const MAX_CARGO_VISUAL = 80;
 const _zeroMatrix = new THREE.Matrix4().makeScale(0, 0, 0);
@@ -51,6 +55,9 @@ export function ForestHarvester() {
   const camDistRef = useRef(15.5);
   const cutCooldownRef = useRef(0);
   const offloadTimerRef = useRef(0);
+  const fuelBurnAccumRef = useRef(0);
+  const pumpRefuelTimerRef = useRef(0);
+  const lastInFuelZoneRef = useRef(false);
 
   useEffect(() => {
     worldSim.harvesterSpawned = harvesterLevel > 0;
@@ -94,6 +101,11 @@ export function ForestHarvester() {
         worldSim.playerPos.set(exitX, getTerrainHeight(exitX, exitZ), exitZ);
         s.setInHarvester(false);
         audioEngine.updateHarvesterEngine(false, 0);
+        return;
+      }
+
+      if (e.code === 'KeyG' && !e.repeat) {
+        s.useJerrycan();
         return;
       }
 
@@ -172,73 +184,127 @@ export function ForestHarvester() {
       let fwd = 0;
       let turn = 0;
       if (keys.has('KeyW') || keys.has('ArrowUp')) fwd += 1;
-      if (keys.has('KeyS') || keys.has('ArrowDown')) fwd -= 0.75;
+      if (keys.has('KeyS') || keys.has('ArrowDown')) fwd -= 0.78;
       if (keys.has('KeyA') || keys.has('ArrowLeft')) turn += 1;
       if (keys.has('KeyD') || keys.has('ArrowRight')) turn -= 1;
       if (keys.has('KeyQ')) camYawOffsetRef.current += dt * 1.8;
       if (keys.has('KeyE')) camYawOffsetRef.current -= dt * 1.8;
 
-      const turbo = keys.has('ShiftLeft') || keys.has('ShiftRight');
-      const moveSpeed = spec.driveSpeed * (turbo ? 1.4 : 1.0);
-      throttle = Math.abs(fwd) * (turbo ? 1.4 : 1.0);
+      const hasFuel = store.harvesterFuel > 0.05;
+      const turbo = hasFuel && (keys.has('ShiftLeft') || keys.has('ShiftRight'));
+      // If empty, Harvester crawls at 22% limp speed and cannot cut
+      const moveSpeed = spec.driveSpeed * (hasFuel ? (turbo ? 1.42 : 1.0) : 0.22);
+      throttle = Math.abs(fwd) * (hasFuel ? (turbo ? 1.4 : 1.0) : 0.2);
 
-      worldSim.harvesterYaw += turn * 1.65 * dt;
+      worldSim.harvesterYaw += turn * (hasFuel ? 2.1 : 0.9) * dt;
 
       const sinY = Math.sin(worldSim.harvesterYaw);
       const cosY = Math.cos(worldSim.harvesterYaw);
-      const nextX = worldSim.harvesterPos.x + sinY * fwd * moveSpeed * dt;
-      const nextZ = worldSim.harvesterPos.z + cosY * fwd * moveSpeed * dt;
+      const stepX = sinY * fwd * moveSpeed * dt;
+      const stepZ = cosY * fwd * moveSpeed * dt;
 
-      // Simple structure clearance check against sawmill & kiosk
-      let blocked = false;
-      for (let i = 0; i < STATIC_BOX_COLLIDERS.length; i++) {
-        const b = STATIC_BOX_COLLIDERS[i];
-        const dx = nextX - b.cx;
-        const dz = nextZ - b.cz;
-        const limit = Math.max(b.hx, b.hz) + 1.85;
-        if (dx * dx + dz * dz < limit * limit) {
-          // Only block on core shed/kiosk/sign footprints
-          if (Math.abs(dx) < b.hx + 1.45 && Math.abs(dz) < b.hz + 1.45) {
-            blocked = true;
-            break;
+      // Clean per-axis sliding collision against main structures (never snags on stumps!)
+      const checkStructureBlocked = (tx: number, tz: number) => {
+        for (let i = 0; i < STATIC_BOX_COLLIDERS.length; i++) {
+          const b = STATIC_BOX_COLLIDERS[i];
+          if (Math.abs(tx - b.cx) < b.hx + 1.35 && Math.abs(tz - b.cz) < b.hz + 1.35) {
+            return true;
           }
         }
-      }
+        // Compact fuel pump island collider
+        if (
+          Math.abs(tx - (FUEL_STATION_X - 2.4)) < 2.0 &&
+          Math.abs(tz - FUEL_STATION_Z) < 2.4
+        ) {
+          return true;
+        }
+        return false;
+      };
 
-      if (!blocked) {
-        const bound = HALF_WORLD - 6.0;
-        worldSim.harvesterPos.x = Math.max(-bound, Math.min(bound, nextX));
-        worldSim.harvesterPos.z = Math.max(-bound, Math.min(bound, nextZ));
+      const bound = HALF_WORLD - 6.0;
+      const tryX = Math.max(-bound, Math.min(bound, worldSim.harvesterPos.x + stepX));
+      if (!checkStructureBlocked(tryX, worldSim.harvesterPos.z)) {
+        worldSim.harvesterPos.x = tryX;
+      }
+      const tryZ = Math.max(-bound, Math.min(bound, worldSim.harvesterPos.z + stepZ));
+      if (!checkStructureBlocked(worldSim.harvesterPos.x, tryZ)) {
+        worldSim.harvesterPos.z = tryZ;
       }
 
       // Sync playerPos with harvester so shadows & dropoff triggers follow smoothly
       worldSim.playerPos.copy(worldSim.harvesterPos);
       audioEngine.updateHarvesterEngine(true, throttle, Math.abs(turn) > 0.05);
 
-      // Auto-Cut nearby living trees in front of the Harvester felling head!
+      // Auto-Cut nearby living trees (and stumps in Total Clearing mode!) when fueled
       const headWorldX = worldSim.harvesterPos.x + sinY * 4.2;
       const headWorldZ = worldSim.harvesterPos.z + cosY * 4.2;
-      const nearCount = queryTreesInRadius(forest, headWorldX, headWorldZ, 3.8, _nearbyBuf);
+      const includeStumps = store.gameMode === 'total';
+      const nearCount = hasFuel
+        ? queryChoppableTargetsInRadius(
+            forest,
+            headWorldX,
+            headWorldZ,
+            4.8,
+            includeStumps,
+            _nearbyBuf
+          )
+        : 0;
 
       cutCooldownRef.current = Math.max(0, cutCooldownRef.current - dt);
-      if (nearCount > 0) {
+      if (nearCount > 0 && hasFuel) {
         cuttingNow = true;
         if (cutCooldownRef.current <= 0) {
-          cutCooldownRef.current = 0.16;
-          // Cut up to 2 trees simultaneously for massive deforestation power!
-          const maxSimultaneous = Math.min(2, nearCount);
+          cutCooldownRef.current = 0.13;
+          const maxSimultaneous = Math.min(3, nearCount);
           for (let i = 0; i < maxSimultaneous; i++) {
             const idx = _nearbyBuf[i];
             const res = damageTree(forest, idx, spec.cutDamage, sinY, cosY);
             if (res && res.felled) {
-              // Auto-collect 2-3 logs straight into the Harvester Cargo Bunk!
               const cargoLogs = res.species === TreeSpecies.Redwood ? 3 : 2;
               for (let k = 0; k < cargoLogs; k++) {
                 useGameStore.getState().pushHarvesterLog(res.species);
               }
+            } else if (res && res.stumpCleared) {
+              useGameStore.getState().pushHarvesterLog(res.species);
             }
           }
           audioEngine.playHarvesterCut();
+        }
+      }
+
+      // Fuel consumption while moving or cutting (quantized to 0.5L store updates)
+      const burnRate =
+        (Math.abs(fwd) * (turbo ? 2.1 : 1.3) + (cuttingNow ? 0.85 : 0)) * spec.fuelEfficiency;
+      if (burnRate > 0 && hasFuel) {
+        fuelBurnAccumRef.current += burnRate * dt;
+        if (fuelBurnAccumRef.current >= 0.5) {
+          const toBurn = fuelBurnAccumRef.current;
+          fuelBurnAccumRef.current = 0;
+          store.consumeHarvesterFuel(toBurn);
+        }
+      }
+
+      // Fuel Station Bay check & Direct Pump Refueling (hold R or parked in bay!)
+      const inFuelBay =
+        Math.abs(worldSim.harvesterPos.x - FUEL_STATION_X) <= FUEL_ZONE_HALF_W &&
+        Math.abs(worldSim.harvesterPos.z - FUEL_STATION_Z) <= FUEL_ZONE_HALF_D;
+
+      if (inFuelBay !== lastInFuelZoneRef.current) {
+        lastInFuelZoneRef.current = inFuelBay;
+        store.setInFuelZone(inFuelBay);
+      }
+
+      if (
+        inFuelBay &&
+        store.harvesterFuel < HARVESTER_MAX_FUEL - 0.1 &&
+        (keys.has('KeyR') || Math.abs(fwd) < 0.05)
+      ) {
+        pumpRefuelTimerRef.current -= dt;
+        if (pumpRefuelTimerRef.current <= 0) {
+          pumpRefuelTimerRef.current = 0.16;
+          if (store.refuelHarvesterAtPump(3.5)) {
+            audioEngine.playLogOffload();
+          }
         }
       }
 
