@@ -19,14 +19,14 @@ function hash2d(x: number, y: number, seed: number): number {
 }
 
 /**
- * High-resolution 256x256 seamless procedural PBR ground detail albedo + normal map.
- * Adds organic soil grain, pine needle litter, mossy dapples and fine pebbles on top of biome vertex colors.
+ * High-resolution 512x512 seamless procedural PBR ground detail albedo + normal map
+ * with 16x anisotropic filtering and trilinear mipmaps for razor-sharp distance clarity.
  */
 function createGroundDetailTextures(): {
   map: THREE.DataTexture;
   normalMap: THREE.DataTexture;
 } {
-  const size = 256;
+  const size = 512;
   const colorData = new Uint8Array(size * size * 4);
   const heightField = new Float32Array(size * size);
   const normalData = new Uint8Array(size * size * 4);
@@ -74,13 +74,21 @@ function createGroundDetailTextures(): {
   map.wrapS = THREE.RepeatWrapping;
   map.wrapT = THREE.RepeatWrapping;
   map.colorSpace = THREE.SRGBColorSpace;
-  map.repeat.set(64, 64);
+  map.generateMipmaps = true;
+  map.minFilter = THREE.LinearMipmapLinearFilter;
+  map.magFilter = THREE.LinearFilter;
+  map.anisotropy = 16;
+  map.repeat.set(56, 56);
   map.needsUpdate = true;
 
   const normalMap = new THREE.DataTexture(normalData, size, size, THREE.RGBAFormat);
   normalMap.wrapS = THREE.RepeatWrapping;
   normalMap.wrapT = THREE.RepeatWrapping;
-  normalMap.repeat.set(64, 64);
+  normalMap.generateMipmaps = true;
+  normalMap.minFilter = THREE.LinearMipmapLinearFilter;
+  normalMap.magFilter = THREE.LinearFilter;
+  normalMap.anisotropy = 16;
+  normalMap.repeat.set(56, 56);
   normalMap.needsUpdate = true;
 
   return { map, normalMap };

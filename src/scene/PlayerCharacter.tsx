@@ -125,7 +125,6 @@ export function PlayerCharacter() {
   const lastFuelPromptRef = useRef<string | null>(null);
   const pourTiltRef = useRef(0);
   const pourTickRef = useRef(0);
-  const lastWheelSwitchMsRef = useRef(0);
   const toolHeatRef = useRef(0);
   const toolOverheatedRef = useRef(false);
   const lastSyncedHeatRef = useRef(-1);
@@ -352,6 +351,9 @@ export function PlayerCharacter() {
         } else if (state.legalModalOpen) {
           clearInputs();
           state.setLegalModalOpen(false);
+        } else {
+          clearInputs();
+          state.setSettingsOpen(true);
         }
         return;
       }
@@ -587,17 +589,8 @@ export function PlayerCharacter() {
       ) {
         return;
       }
-      if (state.cameraMode === 'third' && (e.altKey || e.ctrlKey)) {
-        camDistRef.current = Math.max(5.5, Math.min(24.0, camDistRef.current + e.deltaY * 0.008));
-        return;
-      }
-      if (state.pumpNozzleState !== 'held' && Math.abs(e.deltaY) > 2) {
-        const now = performance.now();
-        if (now - lastWheelSwitchMsRef.current > 140) {
-          lastWheelSwitchMsRef.current = now;
-          state.setActiveHotbarSlot(state.activeHotbarSlot === 1 ? 2 : 1);
-        }
-      }
+      if (state.cameraMode !== 'third') return;
+      camDistRef.current = Math.max(5.5, Math.min(24.0, camDistRef.current + e.deltaY * 0.008));
     };
 
     const onContextMenu = (e: MouseEvent) => {

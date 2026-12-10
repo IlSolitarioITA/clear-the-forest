@@ -41,6 +41,10 @@ export function ForestTruck() {
 
   const rootRef = useRef<THREE.Group>(null);
   const cargoMeshRef = useRef<THREE.InstancedMesh>(null);
+  const wheelSteerRefs = useRef<Array<THREE.Group | null>>([]);
+  const wheelSpinRefs = useRef<Array<THREE.Group | null>>([]);
+  const steerAngleRef = useRef(0);
+  const wheelSpinRef = useRef(0);
 
   const keysRef = useRef<Set<string>>(new Set());
   const rightDragRef = useRef(false);
@@ -181,6 +185,19 @@ export function ForestTruck() {
       // Steering works smoothly when moving (and gently at standstill)
       const steerFactor = Math.abs(fwd) > 0.05 ? (fwd >= 0 ? 1 : -1) : 0.45;
       worldSim.truckYaw += turn * (hasFuel ? 2.0 : 0.95) * steerFactor * dt;
+
+      // Animate front-wheel steering & all-wheel rolling rotation (zero useState!)
+      const targetSteer = turn * 0.42;
+      steerAngleRef.current += (targetSteer - steerAngleRef.current) * Math.min(1, dt * 11);
+      wheelSpinRef.current += ((fwd * moveSpeed) / 0.48) * dt;
+      for (let i = 0; i < 2; i++) {
+        const st = wheelSteerRefs.current[i];
+        if (st) st.rotation.y = steerAngleRef.current;
+      }
+      for (let i = 0; i < wheelSpinRefs.current.length; i++) {
+        const sp = wheelSpinRefs.current[i];
+        if (sp) sp.rotation.x = wheelSpinRef.current;
+      }
 
       const sinY = Math.sin(worldSim.truckYaw);
       const cosY = Math.cos(worldSim.truckYaw);
@@ -344,7 +361,11 @@ export function ForestTruck() {
 
   return (
     <group ref={rootRef} name="forest-truck">
-      <TruckModel tier={(truckLevel === 1 ? 1 : truckLevel === 2 ? 2 : 3) as 1 | 2 | 3} />
+      <TruckModel
+        tier={(truckLevel === 1 ? 1 : truckLevel === 2 ? 2 : 3) as 1 | 2 | 3}
+        wheelSteerRefs={wheelSteerRefs}
+        wheelSpinRefs={wheelSpinRefs}
+      />
       <instancedMesh
         ref={cargoMeshRef}
         args={[assets.logGeometry, assets.stumpAndLogMaterial, MAX_TRUCK_VISUAL]}

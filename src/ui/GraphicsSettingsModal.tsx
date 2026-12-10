@@ -43,6 +43,8 @@ export function GraphicsSettingsModal() {
   const updateGraphics = useGameStore((s) => s.updateGraphics);
   const audioVolume = useGameStore((s) => s.audioVolume);
   const audioMuted = useGameStore((s) => s.audioMuted);
+  const showFps = useGameStore((s) => s.showFps);
+  const toggleShowFps = useGameStore((s) => s.toggleShowFps);
   const setAudioVolume = useGameStore((s) => s.setAudioVolume);
   const toggleAudioMuted = useGameStore((s) => s.toggleAudioMuted);
   const saveGame = useGameStore((s) => s.saveGame);
@@ -320,6 +322,31 @@ export function GraphicsSettingsModal() {
               <span
                 className={`block h-5 w-5 translate-y-0.5 rounded-full bg-white shadow transition ${
                   graphics.aoEnabled ? 'translate-x-5.5' : 'translate-x-0.5'
+                }`}
+              />
+            </button>
+          </div>
+
+          {/* Show FPS Toggle in HUD */}
+          <div className="flex items-center justify-between rounded-xl border border-white/10 bg-slate-800/50 px-4 py-3">
+            <div>
+              <div className="text-sm font-medium text-slate-100">Mostra Contatore FPS in HUD</div>
+              <div className="text-xs text-slate-400">
+                Visualizza gli FPS live nell&apos;angolo in alto a destra durante la partita
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={toggleShowFps}
+              className={`relative h-6 w-11 shrink-0 cursor-pointer rounded-full transition ${
+                showFps ? 'bg-emerald-500' : 'bg-slate-600'
+              }`}
+              role="switch"
+              aria-checked={showFps}
+            >
+              <span
+                className={`block h-5 w-5 translate-y-0.5 rounded-full bg-white shadow transition ${
+                  showFps ? 'translate-x-5.5' : 'translate-x-0.5'
                 }`}
               />
             </button>

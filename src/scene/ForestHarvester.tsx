@@ -46,6 +46,9 @@ export function ForestHarvester() {
   const boomRef = useRef<THREE.Group>(null);
   const headRef = useRef<THREE.Group>(null);
   const sawDiscRef = useRef<THREE.Mesh>(null);
+  const trackWheelRefs = useRef<Array<THREE.Group | null>>([]);
+  const leftTrackSpinRef = useRef(0);
+  const rightTrackSpinRef = useRef(0);
   const cargoMeshRef = useRef<THREE.InstancedMesh>(null);
 
   const keysRef = useRef<Set<string>>(new Set());
@@ -199,6 +202,18 @@ export function ForestHarvester() {
       throttle = Math.abs(fwd) * (hasFuel ? (turbo ? 1.4 : 1.0) : 0.2);
 
       worldSim.harvesterYaw += turn * (hasFuel ? 2.1 : 0.9) * dt;
+
+      // Differential caterpillar track roller spin (left vs right tracks counter-rotate when turning!)
+      const leftSpeed = fwd * moveSpeed - turn * 2.8;
+      const rightSpeed = fwd * moveSpeed + turn * 2.8;
+      leftTrackSpinRef.current += (leftSpeed / 0.34) * dt;
+      rightTrackSpinRef.current += (rightSpeed / 0.34) * dt;
+      for (let i = 0; i < 5; i++) {
+        const lw = trackWheelRefs.current[i];
+        if (lw) lw.rotation.x = leftTrackSpinRef.current;
+        const rw = trackWheelRefs.current[5 + i];
+        if (rw) rw.rotation.x = rightTrackSpinRef.current;
+      }
 
       const sinY = Math.sin(worldSim.harvesterYaw);
       const cosY = Math.cos(worldSim.harvesterYaw);
@@ -417,7 +432,12 @@ export function ForestHarvester() {
 
   return (
     <group ref={rootRef} name="forest-harvester">
-      <HarvesterModel boomRef={boomRef} headRef={headRef} sawDiscRef={sawDiscRef} />
+      <HarvesterModel
+        boomRef={boomRef}
+        headRef={headRef}
+        sawDiscRef={sawDiscRef}
+        trackWheelRefs={trackWheelRefs}
+      />
       <instancedMesh
         ref={cargoMeshRef}
         args={[assets.logGeometry, assets.stumpAndLogMaterial, MAX_CARGO_VISUAL]}

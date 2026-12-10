@@ -155,6 +155,8 @@ interface GameState {
   pointerLocked: boolean;
   targetTree: TargetTreeInfo | null;
   lastEarned: { amount: number; id: number } | null;
+  showFps: boolean;
+  npcDialogue: { text: string; id: number } | null;
   graphics: GraphicsSettings;
   keybindings: KeybindingsMap;
 
@@ -217,6 +219,8 @@ interface GameState {
   loadCarriedLogsIntoTruck: () => TreeSpecies[];
   setKeybinding: (action: KeyAction, code: string) => void;
   resetKeybindings: () => void;
+  toggleShowFps: () => void;
+  triggerNpcDialogue: (category: 'greet' | 'buy' | 'buyVehicle' | 'browse' | 'broke') => void;
   buyUpgrade: (key: UpgradeKey) => boolean;
   equipToolTier: (tier: number) => void;
   saveGame: () => boolean;
@@ -228,7 +232,37 @@ interface GameState {
 let earnCounter = 0;
 let memeCounter = 0;
 let fuelNoticeCounter = 0;
+let npcDialogueCounter = 0;
+let lastNpcDialogueMs = 0;
 let lastMemeMs = 0;
+
+const NPC_LINES = {
+  greet: [
+    'Ehilà boscaiolo! Ti sei già stancato o vuoi comprare qualcosa?',
+    'Con quell’attrezzo lì finisci nel 2030, campione!',
+    'Guarda che i 10.000 alberi non cadono da soli! Dai un’occhiata qui.',
+    'Benvenuto al Chiosco! Hai portato soldi o solo segatura?',
+  ],
+  buy: [
+    'Oh, finalmente uno che apre il portafoglio!',
+    'Ottima scelta! Adesso sì che quei tronchi tremeranno.',
+    'Soldi ben spesi, boscaiolo! Torna quando vuoi esagerare.',
+  ],
+  buyVehicle: [
+    'Bel mezzo! Cerca solo di non parcheggiarlo dentro il primo pino!',
+    'Adesso si fa sul serio! Ricordati di fare benzina alla pompa, eh.',
+    'Chiavi in mano! Non rigarmi la carrozzeria contro le sequoie!',
+  ],
+  browse: [
+    'Solo un’occhiata, eh? Torna quando hai tagliato un po’ di legna vera!',
+    'Guardare è gratis, ma la motosega non si paga con gli sguardi!',
+    'Va bene, va bene… ci vediamo quando ti stufi dell’ascia!',
+  ],
+  broke: [
+    'Tasche vuote, campione! Vai a buttare giù qualche pino prima.',
+    'Mi sa che qui mancano un po’ di verdoni… la foresta ti aspetta!',
+  ],
+} as const;
 let lastActionSaveMs = 0;
 let lastVehicleToggleMs = 0;
 
@@ -337,6 +371,8 @@ export const useGameStore = create<GameState>((set, get) => ({
   pointerLocked: false,
   targetTree: null,
   lastEarned: null,
+  showFps: false,
+  npcDialogue: null,
   graphics: bootSavedData ? bootSavedData.graphics : DEFAULT_GRAPHICS,
   keybindings: loadKeybindings(),
 
@@ -947,6 +983,18 @@ export const useGameStore = create<GameState>((set, get) => ({
     saveKeybindings(fresh);
     set({ keybindings: fresh });
   },
+  toggleShowFps: () => set((s) => ({ showFps: !s.showFps })),
+  triggerNpcDialogue: (category) => {
+    const now = Date.now();
+    // Cooldown prevents spamming greetings, while purchase reactions always respond promptly
+    if (category === 'greet' && now - lastNpcDialogueMs < 9000) return;
+    if (category !== 'greet' && now - lastNpcDialogueMs < 1200) return;
+    lastNpcDialogueMs = now;
+    const pool = NPC_LINES[category];
+    const text = pool[npcDialogueCounter % pool.length];
+    npcDialogueCounter += 1;
+    set({ npcDialogue: { text, id: npcDialogueCounter } });
+  },
   buyUpgrade: (key) => {
     const s = get();
     const cost = getNextUpgradeCost(key, {
@@ -1006,6 +1054,7 @@ export const useGameStore = create<GameState>((set, get) => ({
     }
 
     audioEngine.playUpgradeChime();
+    get().triggerNpcDialogue(key === 'truck' || key === 'harvester' ? 'buyVehicle' : 'buy');
     get().saveGame();
     return true;
   },

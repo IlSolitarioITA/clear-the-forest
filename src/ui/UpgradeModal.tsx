@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Axe,
   Backpack,
@@ -100,15 +100,25 @@ export function UpgradeModal() {
   const buyUpgrade = useGameStore((s) => s.buyUpgrade);
   const buyJerrycan = useGameStore((s) => s.buyJerrycan);
   const equipToolTier = useGameStore((s) => s.equipToolTier);
+  const triggerNpcDialogue = useGameStore((s) => s.triggerNpcDialogue);
 
   const [carouselIdx, setCarouselIdx] = useState(0);
   const [justBought, setJustBought] = useState<string | null>(null);
+  const boughtInSessionRef = useRef(false);
 
   useEffect(() => {
     if (open) {
+      boughtInSessionRef.current = false;
       setCarouselIdx(Math.max(0, Math.min(CAROUSEL_ENTRIES.length - 1, toolTier - 1)));
     }
   }, [open, toolTier]);
+
+  const handleClose = () => {
+    if (!boughtInSessionRef.current) {
+      triggerNpcDialogue(money < 75 ? 'broke' : 'browse');
+    }
+    setOpen(false);
+  };
 
   useEffect(() => {
     if (!open) return;
@@ -139,6 +149,7 @@ export function UpgradeModal() {
   };
 
   const flashPurchase = (id: string) => {
+    boughtInSessionRef.current = true;
     setJustBought(id);
     window.setTimeout(() => setJustBought((prev) => (prev === id ? null : prev)), 600);
   };
@@ -244,7 +255,7 @@ export function UpgradeModal() {
 
   return (
     <div
-      onClick={() => setOpen(false)}
+      onClick={handleClose}
       className="fixed inset-0 z-30 flex items-center justify-center bg-slate-950/75 p-4 backdrop-blur-md"
     >
       <div
@@ -269,7 +280,7 @@ export function UpgradeModal() {
             </div>
             <button
               type="button"
-              onClick={() => setOpen(false)}
+              onClick={handleClose}
               className="cursor-pointer rounded-full p-2 text-slate-400 transition hover:bg-white/10 hover:text-white"
               aria-label="Chiudi"
             >

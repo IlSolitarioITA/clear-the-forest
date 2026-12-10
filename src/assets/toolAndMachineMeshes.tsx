@@ -388,6 +388,7 @@ interface HarvesterVisualProps {
   boomRef?: React.RefObject<THREE.Group | null>;
   headRef?: React.RefObject<THREE.Group | null>;
   sawDiscRef?: React.RefObject<THREE.Mesh | null>;
+  trackWheelRefs?: React.MutableRefObject<Array<THREE.Group | null>>;
   scale?: number;
 }
 
@@ -395,14 +396,20 @@ interface HarvesterVisualProps {
  * Detailed Tracked Forestry Harvester X1 (shared by Showroom 3D Preview & Drivable World Machine).
  * Oriented facing +Z (front boom & cab face +Z, engine & cargo bunk toward -Z).
  */
-export function HarvesterModel({ boomRef, headRef, sawDiscRef, scale = 1 }: HarvesterVisualProps) {
+export function HarvesterModel({
+  boomRef,
+  headRef,
+  sawDiscRef,
+  trackWheelRefs,
+  scale = 1,
+}: HarvesterVisualProps) {
   const m = useToolMachineMaterials();
 
   return (
     <group scale={scale}>
-      {/* Twin Heavy Caterpillar Tracks with Sprockets & Tension Rollers */}
-      {[-1.18, 1.18].map((tx, i) => (
-        <group key={i} position={[tx, 0.42, 0]}>
+      {/* Twin Heavy Caterpillar Tracks with Animated Sprockets & Tension Rollers */}
+      {[-1.18, 1.18].map((tx, sideIdx) => (
+        <group key={sideIdx} position={[tx, 0.42, 0]}>
           {/* Main rubber/steel track belt */}
           <mesh castShadow receiveShadow material={m.darkSteel}>
             <boxGeometry args={[0.56, 0.76, 3.8]} />
@@ -411,17 +418,35 @@ export function HarvesterModel({ boomRef, headRef, sawDiscRef, scale = 1 }: Harv
           <mesh position={[0, 0.42, 0]} castShadow material={m.forgedIron}>
             <boxGeometry args={[0.62, 0.1, 3.5]} />
           </mesh>
-          {/* Drive sprocket, tension idler & bogie wheels */}
-          {[-1.55, -0.78, 0, 0.78, 1.55].map((wz, wi) => (
-            <mesh
-              key={wi}
-              position={[0, -0.02, wz]}
-              rotation={[0, 0, Math.PI / 2]}
-              material={wi === 0 || wi === 4 ? m.harvesterYellow : m.steel}
-            >
-              <cylinderGeometry args={[wi === 0 || wi === 4 ? 0.37 : 0.28, wi === 0 || wi === 4 ? 0.37 : 0.28, 0.6, 12]} />
-            </mesh>
-          ))}
+          {/* Drive sprocket, tension idler & bogie wheels (animated in useFrame) */}
+          {[-1.55, -0.78, 0, 0.78, 1.55].map((wz, wi) => {
+            const flatIdx = sideIdx * 5 + wi;
+            const isEndSprocket = wi === 0 || wi === 4;
+            const radius = isEndSprocket ? 0.37 : 0.28;
+            return (
+              <group
+                key={wi}
+                position={[0, -0.02, wz]}
+                ref={(el) => {
+                  if (trackWheelRefs) trackWheelRefs.current[flatIdx] = el;
+                }}
+              >
+                <mesh
+                  rotation={[0, 0, Math.PI / 2]}
+                  material={isEndSprocket ? m.harvesterYellow : m.steel}
+                >
+                  <cylinderGeometry args={[radius, radius, 0.61, 20]} />
+                </mesh>
+                {/* Visible spoke crossbars so track roller rotation is unmistakable */}
+                <mesh position={[sideIdx === 0 ? -0.31 : 0.31, 0, 0]} material={m.darkSteel}>
+                  <boxGeometry args={[0.025, radius * 1.45, 0.09]} />
+                </mesh>
+                <mesh position={[sideIdx === 0 ? -0.31 : 0.31, 0, 0]} material={m.darkSteel}>
+                  <boxGeometry args={[0.025, 0.09, radius * 1.45]} />
+                </mesh>
+              </group>
+            );
+          })}
         </group>
       ))}
 
@@ -613,131 +638,260 @@ export function AutoDroneModel({ scale = 1 }: { scale?: number }) {
   );
 }
 
+export interface TruckVisualProps {
+  tier: 1 | 2 | 3;
+  scale?: number;
+  wheelSteerRefs?: React.MutableRefObject<Array<THREE.Group | null>>;
+  wheelSpinRefs?: React.MutableRefObject<Array<THREE.Group | null>>;
+}
+
 /**
- * Purchasable Forestry Timber Trucks (Tier 1 Light 4x4, Tier 2 Medium 6x6, Tier 3 Heavy Giant 8x8).
- * Oriented facing +Z (cab in front, timber flatbed in rear).
+ * Realistic Forestry Timber Trucks (Tier 1 Light 4x4, Tier 2 Medium 6x6, Tier 3 Heavy Giant 8x8).
+ * Oriented facing +Z (cab & hood in front, timber flatbed in rear).
+ * Supports live front-wheel steering & full-axle wheel rotation via refs (zero useState).
  */
-export function TruckModel({ tier, scale = 1 }: { tier: 1 | 2 | 3; scale?: number }) {
+export function TruckModel({
+  tier,
+  scale = 1,
+  wheelSteerRefs,
+  wheelSpinRefs,
+}: TruckVisualProps) {
   const m = useToolMachineMaterials();
   const cabMat = tier === 1 ? m.droneBody : tier === 2 ? m.harvesterYellow : m.sawCrimson;
-  const bedLen = tier === 1 ? 2.7 : tier === 2 ? 3.4 : 4.2;
+  const bedLen = tier === 1 ? 2.75 : tier === 2 ? 3.45 : 4.25;
   const wheelZPositions =
     tier === 1
-      ? [1.45, -1.35]
+      ? [1.55, -1.35]
       : tier === 2
-        ? [1.75, -0.85, -1.95]
-        : [2.1, -0.55, -1.65, -2.75];
+        ? [1.85, -0.85, -1.98]
+        : [2.2, -0.55, -1.68, -2.8];
   const cabZ = tier === 1 ? 1.55 : tier === 2 ? 1.9 : 2.3;
   const bedZ = tier === 1 ? -0.75 : tier === 2 ? -0.95 : -1.2;
 
   return (
     <group scale={scale}>
-      {/* Steel Chassis Frame */}
-      <mesh position={[0, 0.62, 0.1]} castShadow receiveShadow material={m.darkSteel}>
-        <boxGeometry args={[1.95, 0.34, bedLen + 2.3]} />
+      {/* Twin Heavy Steel Ladder Chassis Rails */}
+      <mesh position={[-0.68, 0.64, 0.1]} castShadow receiveShadow material={m.darkSteel}>
+        <boxGeometry args={[0.24, 0.3, bedLen + 2.4]} />
+      </mesh>
+      <mesh position={[0.68, 0.64, 0.1]} castShadow receiveShadow material={m.darkSteel}>
+        <boxGeometry args={[0.24, 0.3, bedLen + 2.4]} />
+      </mesh>
+      <mesh position={[0, 0.64, 0.1]} receiveShadow material={m.forgedIron}>
+        <boxGeometry args={[1.45, 0.18, bedLen + 2.1]} />
       </mesh>
 
-      {/* Heavy Front Bull-Bar Bumper */}
-      <mesh position={[0, 0.72, cabZ + 1.05]} castShadow material={m.forgedIron}>
-        <boxGeometry args={[2.15, 0.36, 0.24]} />
+      {/* Reinforced Front Bull-Bar Bumper + Tow Hooks + Fog Lights */}
+      <mesh position={[0, 0.72, cabZ + 1.18]} castShadow material={m.forgedIron}>
+        <boxGeometry args={[2.22, 0.38, 0.24]} />
       </mesh>
-      {/* Headlights */}
-      <mesh position={[-0.72, 0.88, cabZ + 0.96]} material={m.workLight}>
-        <boxGeometry args={[0.32, 0.16, 0.08]} />
+      <mesh position={[0, 1.04, cabZ + 1.24]} castShadow material={m.darkSteel}>
+        <boxGeometry args={[1.65, 0.08, 0.08]} />
       </mesh>
-      <mesh position={[0.72, 0.88, cabZ + 0.96]} material={m.workLight}>
-        <boxGeometry args={[0.32, 0.16, 0.08]} />
+      <mesh position={[-0.62, 0.9, cabZ + 1.24]} material={m.darkSteel}>
+        <boxGeometry args={[0.08, 0.34, 0.08]} />
+      </mesh>
+      <mesh position={[0.62, 0.9, cabZ + 1.24]} material={m.darkSteel}>
+        <boxGeometry args={[0.08, 0.34, 0.08]} />
+      </mesh>
+      {/* Front Headlights & Amber Turn Signals */}
+      <mesh position={[-0.76, 0.92, cabZ + 1.06]} material={m.workLight}>
+        <boxGeometry args={[0.32, 0.16, 0.06]} />
+      </mesh>
+      <mesh position={[0.76, 0.92, cabZ + 1.06]} material={m.workLight}>
+        <boxGeometry args={[0.32, 0.16, 0.06]} />
+      </mesh>
+      <mesh position={[-0.98, 0.92, cabZ + 1.05]} material={m.beaconAmber}>
+        <boxGeometry args={[0.1, 0.14, 0.06]} />
+      </mesh>
+      <mesh position={[0.98, 0.92, cabZ + 1.05]} material={m.beaconAmber}>
+        <boxGeometry args={[0.1, 0.14, 0.06]} />
       </mesh>
 
-      {/* Truck Cab + Windshield + Hood */}
+      {/* Rear Steel Bumper & Brake/Tail Lights */}
+      <mesh position={[0, 0.72, bedZ - bedLen * 0.5 - 0.08]} castShadow material={m.forgedIron}>
+        <boxGeometry args={[2.18, 0.26, 0.16]} />
+      </mesh>
+      <mesh position={[-0.84, 0.74, bedZ - bedLen * 0.5 - 0.17]} material={m.sawCrimson}>
+        <boxGeometry args={[0.26, 0.11, 0.04]} />
+      </mesh>
+      <mesh position={[0.84, 0.74, bedZ - bedLen * 0.5 - 0.17]} material={m.sawCrimson}>
+        <boxGeometry args={[0.26, 0.11, 0.04]} />
+      </mesh>
+
+      {/* Detailed Truck Cab, Sloped Hood, Grille, Mirrors, Visor & Vertical Exhausts */}
       <group position={[0, 1.48, cabZ]}>
-        {/* Main Cab */}
+        {/* Main Cab Shell */}
         <mesh position={[0, 0.08, -0.15]} castShadow material={cabMat}>
-          <boxGeometry args={[2.08, 1.38, 1.38]} />
+          <boxGeometry args={[2.06, 1.38, 1.38]} />
         </mesh>
-        {/* Engine Hood */}
-        <mesh position={[0, -0.22, 0.72]} castShadow material={cabMat}>
-          <boxGeometry args={[1.76, 0.76, 0.72]} />
+        {/* Cab Roof Cap + Sun Visor */}
+        <mesh position={[0, 0.8, -0.14]} castShadow material={cabMat}>
+          <boxGeometry args={[1.94, 0.1, 1.32]} />
         </mesh>
-        {/* Radiator Grille */}
-        <mesh position={[0, -0.22, 1.09]} material={m.chrome}>
-          <boxGeometry args={[1.38, 0.54, 0.04]} />
+        <mesh position={[0, 0.66, 0.62]} rotation={[0.28, 0, 0]} castShadow material={m.darkSteel}>
+          <boxGeometry args={[1.96, 0.08, 0.28]} />
         </mesh>
-        {/* Windshield */}
-        <mesh position={[0, 0.22, 0.56]} material={m.cabGlass}>
-          <boxGeometry args={[1.82, 0.62, 0.06]} />
+        {/* Tapered Engine Hood + Fender Flares */}
+        <mesh position={[0, -0.2, 0.74]} castShadow material={cabMat}>
+          <boxGeometry args={[1.68, 0.74, 0.78]} />
         </mesh>
-        {/* Side Windows */}
-        <mesh position={[0, 0.22, -0.1]} material={m.cabGlass}>
-          <boxGeometry args={[2.12, 0.56, 0.85]} />
+        <mesh position={[-0.94, -0.36, 0.68]} castShadow material={m.darkSteel}>
+          <boxGeometry args={[0.3, 0.34, 0.88]} />
         </mesh>
-        {/* Twin Chrome Exhaust Stacks on Tier 2 & 3 */}
+        <mesh position={[0.94, -0.36, 0.68]} castShadow material={m.darkSteel}>
+          <boxGeometry args={[0.3, 0.34, 0.88]} />
+        </mesh>
+        {/* Side Boarding Steps */}
+        <mesh position={[-1.08, -0.68, -0.15]} material={m.steel}>
+          <boxGeometry args={[0.18, 0.06, 0.72]} />
+        </mesh>
+        <mesh position={[1.08, -0.68, -0.15]} material={m.steel}>
+          <boxGeometry args={[0.18, 0.06, 0.72]} />
+        </mesh>
+        {/* Chrome Louvered Radiator Grille */}
+        <mesh position={[0, -0.22, 1.14]} material={m.darkSteel}>
+          <boxGeometry args={[1.38, 0.58, 0.04]} />
+        </mesh>
+        {[-0.18, -0.06, 0.06, 0.18].map((gy, gi) => (
+          <mesh key={gi} position={[0, -0.22 + gy, 1.17]} material={m.chrome}>
+            <boxGeometry args={[1.26, 0.045, 0.03]} />
+          </mesh>
+        ))}
+        {/* Framed Windshield + Side Windows */}
+        <mesh position={[0, 0.24, 0.56]} material={m.darkSteel}>
+          <boxGeometry args={[1.92, 0.7, 0.05]} />
+        </mesh>
+        <mesh position={[0, 0.24, 0.59]} material={m.cabGlass}>
+          <boxGeometry args={[1.78, 0.58, 0.04]} />
+        </mesh>
+        <mesh position={[0, 0.24, -0.12]} material={m.darkSteel}>
+          <boxGeometry args={[2.1, 0.64, 0.94]} />
+        </mesh>
+        <mesh position={[0, 0.24, -0.12]} material={m.cabGlass}>
+          <boxGeometry args={[2.14, 0.52, 0.82]} />
+        </mesh>
+        {/* Side Wing Mirrors on Steel Brackets */}
+        {[-1, 1].map((side) => (
+          <group key={side} position={[side * 1.18, 0.22, 0.34]}>
+            <mesh position={[-side * 0.08, 0, 0]} material={m.darkSteel}>
+              <boxGeometry args={[0.2, 0.04, 0.04]} />
+            </mesh>
+            <mesh castShadow material={m.forgedIron}>
+              <boxGeometry args={[0.08, 0.36, 0.14]} />
+            </mesh>
+            <mesh position={[0, 0, -0.075]} material={m.chrome}>
+              <boxGeometry args={[0.06, 0.3, 0.02]} />
+            </mesh>
+          </group>
+        ))}
+        {/* Vertical Chrome Exhaust Stacks behind Cab (all tiers, heavier on Tier 2 & 3) */}
+        <mesh position={[-1.08, 0.42, -0.84]} castShadow material={m.chrome}>
+          <cylinderGeometry args={[0.068, 0.078, tier >= 2 ? 1.72 : 1.4, 12]} />
+        </mesh>
         {tier >= 2 && (
-          <>
-            <mesh position={[-1.08, 0.45, -0.85]} castShadow material={m.chrome}>
-              <cylinderGeometry args={[0.075, 0.085, 1.65, 10]} />
-            </mesh>
-            <mesh position={[1.08, 0.45, -0.85]} castShadow material={m.chrome}>
-              <cylinderGeometry args={[0.075, 0.085, 1.65, 10]} />
-            </mesh>
-          </>
+          <mesh position={[1.08, 0.42, -0.84]} castShadow material={m.chrome}>
+            <cylinderGeometry args={[0.068, 0.078, 1.72, 12]} />
+          </mesh>
         )}
-        {/* Roof Beacon & Work Lights on Tier 3 */}
-        {tier === 3 && (
-          <mesh position={[0, 0.86, 0.1]} material={m.beaconAmber}>
-            <boxGeometry args={[1.1, 0.14, 0.2]} />
+        {/* Roof Amber Lightbar on Tier 2 & 3 */}
+        {tier >= 2 && (
+          <mesh position={[0, 0.9, 0.08]} material={m.beaconAmber}>
+            <boxGeometry args={[tier === 3 ? 1.15 : 0.65, 0.13, 0.18]} />
           </mesh>
         )}
       </group>
 
-      {/* Rear Timber Flatbed & Steel Retaining Stakes */}
+      {/* Rear Timber Flatbed, Cross-Beams, Headache Rack & Reinforced Retaining Stakes */}
       <group position={[0, 0.92, bedZ]}>
         <mesh castShadow receiveShadow material={m.forgedIron}>
-          <boxGeometry args={[2.22, 0.2, bedLen]} />
+          <boxGeometry args={[2.24, 0.2, bedLen]} />
+        </mesh>
+        {/* Side rub-rails */}
+        <mesh position={[-1.12, 0.06, 0]} material={m.darkSteel}>
+          <boxGeometry args={[0.08, 0.26, bedLen + 0.04]} />
+        </mesh>
+        <mesh position={[1.12, 0.06, 0]} material={m.darkSteel}>
+          <boxGeometry args={[0.08, 0.26, bedLen + 0.04]} />
         </mesh>
         {/* Front Headache Rack */}
-        <mesh position={[0, 0.75, bedLen * 0.48]} castShadow material={m.darkSteel}>
-          <boxGeometry args={[2.16, 1.35, 0.14]} />
+        <mesh position={[0, 0.78, bedLen * 0.48]} castShadow material={m.darkSteel}>
+          <boxGeometry args={[2.2, 1.4, 0.14]} />
         </mesh>
         {/* Side Timber Stakes */}
-        {[-bedLen * 0.38, 0, bedLen * 0.38].map((sz, i) => (
+        {[-bedLen * 0.4, 0, bedLen * 0.4].map((sz, i) => (
           <group key={i}>
-            <mesh position={[-1.06, 0.72, sz]} castShadow material={m.harvesterYellow}>
-              <boxGeometry args={[0.12, 1.38, 0.12]} />
+            <mesh position={[-1.08, 0.76, sz]} castShadow material={m.harvesterYellow}>
+              <boxGeometry args={[0.12, 1.44, 0.12]} />
             </mesh>
-            <mesh position={[1.06, 0.72, sz]} castShadow material={m.harvesterYellow}>
-              <boxGeometry args={[0.12, 1.38, 0.12]} />
+            <mesh position={[1.08, 0.76, sz]} castShadow material={m.harvesterYellow}>
+              <boxGeometry args={[0.12, 1.44, 0.12]} />
             </mesh>
           </group>
         ))}
       </group>
 
-      {/* Left-side Chassis Fuel Tank & Filler Cap (matches TRUCK_FUEL_PORT_LOCAL [-1.08, 0.92, 0.45]) */}
+      {/* Left-side Chassis Fuel Tank, Straps & Filler Cap (matches TRUCK_FUEL_PORT_LOCAL [-1.08, 0.92, 0.45]) */}
       <group position={[-1.02, 0.68, 0.45]}>
-        <mesh rotation={[Math.PI / 2, 0, 0]} castShadow material={m.forgedIron}>
-          <cylinderGeometry args={[0.24, 0.24, 0.85, 12]} />
+        <mesh rotation={[Math.PI / 2, 0, 0]} castShadow material={m.steel}>
+          <cylinderGeometry args={[0.24, 0.24, 0.88, 16]} />
+        </mesh>
+        <mesh position={[0, 0, -0.26]} rotation={[Math.PI / 2, 0, 0]} material={m.darkSteel}>
+          <cylinderGeometry args={[0.252, 0.252, 0.06, 16]} />
+        </mesh>
+        <mesh position={[0, 0, 0.26]} rotation={[Math.PI / 2, 0, 0]} material={m.darkSteel}>
+          <cylinderGeometry args={[0.252, 0.252, 0.06, 16]} />
         </mesh>
         <mesh position={[-0.06, 0.24, 0]} castShadow material={m.darkSteel}>
-          <cylinderGeometry args={[0.085, 0.1, 0.12, 10]} />
+          <cylinderGeometry args={[0.085, 0.1, 0.12, 12]} />
         </mesh>
         <mesh position={[-0.06, 0.31, 0]} material={m.sawOrange}>
-          <cylinderGeometry args={[0.09, 0.09, 0.045, 10]} />
+          <cylinderGeometry args={[0.09, 0.09, 0.045, 12]} />
         </mesh>
       </group>
 
-      {/* Heavy Off-Road Wheels */}
+      {/* High-Segment Round Off-Road Wheels (Animated Steering on Front Axle + Rolling Spin on All Axles) */}
       {wheelZPositions.map((wz, wi) => (
         <group key={wi}>
-          {[-1.12, 1.12].map((wx, si) => (
-            <group key={si} position={[wx, 0.48, wz]}>
-              <mesh rotation={[0, 0, Math.PI / 2]} castShadow material={m.rubberGrip}>
-                <cylinderGeometry args={[0.48, 0.48, 0.38, 14]} />
-              </mesh>
-              <mesh rotation={[0, 0, Math.PI / 2]} material={m.steel}>
-                <cylinderGeometry args={[0.24, 0.24, 0.4, 10]} />
-              </mesh>
-            </group>
-          ))}
+          {[-1.12, 1.12].map((wx, si) => {
+            const isFront = wi === 0;
+            const spinIdx = wi * 2 + si;
+            return (
+              <group
+                key={si}
+                position={[wx, 0.48, wz]}
+                ref={(el) => {
+                  if (isFront && wheelSteerRefs) wheelSteerRefs.current[si] = el;
+                }}
+              >
+                <group
+                  ref={(el) => {
+                    if (wheelSpinRefs) wheelSpinRefs.current[spinIdx] = el;
+                  }}
+                >
+                  {/* Smooth 24-segment vulcanized rubber tire */}
+                  <mesh rotation={[0, 0, Math.PI / 2]} castShadow material={m.rubberGrip}>
+                    <cylinderGeometry args={[0.48, 0.48, 0.38, 24]} />
+                  </mesh>
+                  {/* Deep-dish steel wheel rim */}
+                  <mesh rotation={[0, 0, Math.PI / 2]} material={m.steel}>
+                    <cylinderGeometry args={[0.27, 0.27, 0.4, 20]} />
+                  </mesh>
+                  {/* Central axle hub */}
+                  <mesh rotation={[0, 0, Math.PI / 2]} material={m.darkSteel}>
+                    <cylinderGeometry args={[0.11, 0.11, 0.43, 14]} />
+                  </mesh>
+                  {/* Visible rim spoke lugs so wheel rotation is super crisp while driving */}
+                  <mesh position={[si === 0 ? -0.205 : 0.205, 0, 0]} material={m.darkSteel}>
+                    <boxGeometry args={[0.025, 0.38, 0.075]} />
+                  </mesh>
+                  <mesh position={[si === 0 ? -0.205 : 0.205, 0, 0]} material={m.darkSteel}>
+                    <boxGeometry args={[0.025, 0.075, 0.38]} />
+                  </mesh>
+                </group>
+              </group>
+            );
+          })}
         </group>
       ))}
     </group>

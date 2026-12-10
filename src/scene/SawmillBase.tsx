@@ -74,6 +74,11 @@ export function SawmillBase() {
   const binPivotRef = useRef<THREE.Group>(null);
   const binFillRef = useRef<THREE.InstancedMesh>(null);
   const sawdustRef = useRef<THREE.InstancedMesh>(null);
+  const npcTorsoRef = useRef<THREE.Group>(null);
+  const npcHeadRef = useRef<THREE.Group>(null);
+  const npcRightArmRef = useRef<THREE.Group>(null);
+  const npcWaveRef = useRef(0);
+  const lastNpcNearRef = useRef(false);
 
   // Pure ref state for bin fill & auto-empty animation
   const binCountRef = useRef(0);
@@ -196,6 +201,36 @@ export function SawmillBase() {
         roughness: 0.64,
         metalness: 0.46,
         envMapIntensity: 0.28,
+      }),
+      npcVest: new THREE.MeshStandardMaterial({
+        color: '#2f5e3b',
+        roughness: 0.92,
+        metalness: 0.0,
+        envMapIntensity: 0.2,
+      }),
+      npcShirt: new THREE.MeshStandardMaterial({
+        color: '#d97706',
+        roughness: 0.93,
+        metalness: 0.0,
+        envMapIntensity: 0.2,
+      }),
+      npcSkin: new THREE.MeshStandardMaterial({
+        color: '#e0b38d',
+        roughness: 0.88,
+        metalness: 0.0,
+        envMapIntensity: 0.2,
+      }),
+      npcBeard: new THREE.MeshStandardMaterial({
+        color: '#4a3525',
+        roughness: 0.95,
+        metalness: 0.0,
+        envMapIntensity: 0.18,
+      }),
+      npcCap: new THREE.MeshStandardMaterial({
+        color: '#1e3a5f',
+        roughness: 0.92,
+        metalness: 0.0,
+        envMapIntensity: 0.2,
       }),
       signDark: new THREE.MeshStandardMaterial({
         color: '#1e293b',
@@ -536,6 +571,49 @@ export function SawmillBase() {
       : 0;
     materials.hazardOrange.emissive.setHex(0xd97706);
     materials.hazardOrange.emissiveIntensity = pulse;
+
+    // 7. Upgrade Kiosk NPC ("Beppe") idle breathing, head-tracking toward player & greeting wave
+    const elapsed = state.clock.elapsedTime;
+    const dxNpc = worldSim.playerPos.x - 8.4;
+    const dzNpc = worldSim.playerPos.z - -5.2;
+    const distNpc = Math.hypot(dxNpc, dzNpc);
+    const nearKioskNpc = distNpc < 6.4;
+
+    if (nearKioskNpc && !lastNpcNearRef.current) {
+      npcWaveRef.current = 1.6;
+      const st = useGameStore.getState();
+      if (st.appScreen === 'playing' && !st.upgradeModalOpen) {
+        st.triggerNpcDialogue('greet');
+      }
+    }
+    lastNpcNearRef.current = nearKioskNpc;
+
+    if (npcTorsoRef.current) {
+      npcTorsoRef.current.position.y = 0.28 + Math.sin(elapsed * 2.2) * 0.016;
+    }
+    if (npcHeadRef.current) {
+      let targetHeadYaw = Math.sin(elapsed * 0.7) * 0.15;
+      if (distNpc < 15.0) {
+        // Convert world direction to Kiosk local frame (kiosk rotY = -0.58)
+        const worldYaw = Math.atan2(dxNpc, dzNpc);
+        let rel = worldYaw - -0.58;
+        while (rel > Math.PI) rel -= Math.PI * 2;
+        while (rel < -Math.PI) rel += Math.PI * 2;
+        targetHeadYaw = Math.max(-0.95, Math.min(0.95, rel));
+      }
+      npcHeadRef.current.rotation.y +=
+        (targetHeadYaw - npcHeadRef.current.rotation.y) * Math.min(1, dt * 6);
+    }
+    if (npcRightArmRef.current) {
+      if (npcWaveRef.current > 0) {
+        npcWaveRef.current = Math.max(0, npcWaveRef.current - dt);
+        npcRightArmRef.current.rotation.x = -2.25;
+        npcRightArmRef.current.rotation.z = -0.25 + Math.sin(elapsed * 14) * 0.28;
+      } else {
+        npcRightArmRef.current.rotation.x += (-0.22 - npcRightArmRef.current.rotation.x) * Math.min(1, dt * 6);
+        npcRightArmRef.current.rotation.z += (0 - npcRightArmRef.current.rotation.z) * Math.min(1, dt * 6);
+      }
+    }
   });
 
   return (
@@ -977,6 +1055,58 @@ export function SawmillBase() {
           <mesh position={[0, 0.34, 0.1]} castShadow material={materials.sawSteel}>
             <boxGeometry args={[0.05, 0.2, 0.24]} />
           </mesh>
+        </group>
+
+        {/* Animated 3D Kiosk Vendor NPC ("Beppe") behind the counter */}
+        <group ref={npcTorsoRef} position={[-0.15, 0.28, 0.45]}>
+          {/* Lower torso / legs */}
+          <mesh position={[0, 0.45, 0]} castShadow material={materials.darkSteel}>
+            <boxGeometry args={[0.48, 0.85, 0.28]} />
+          </mesh>
+          {/* Warm flannel shirt + forestry work vest */}
+          <mesh position={[0, 1.18, 0]} castShadow material={materials.npcShirt}>
+            <boxGeometry args={[0.54, 0.64, 0.3]} />
+          </mesh>
+          <mesh position={[0, 1.18, 0.01]} castShadow material={materials.npcVest}>
+            <boxGeometry args={[0.57, 0.58, 0.32]} />
+          </mesh>
+          {/* Left resting arm */}
+          <mesh position={[-0.36, 1.16, 0.08]} rotation={[-0.35, 0, 0]} castShadow material={materials.npcShirt}>
+            <boxGeometry args={[0.16, 0.5, 0.16]} />
+          </mesh>
+          {/* Right waving arm */}
+          <group ref={npcRightArmRef} position={[0.36, 1.42, 0]}>
+            <mesh position={[0, -0.24, 0]} castShadow material={materials.npcShirt}>
+              <boxGeometry args={[0.16, 0.48, 0.16]} />
+            </mesh>
+            <mesh position={[0, -0.52, 0]} castShadow material={materials.npcSkin}>
+              <boxGeometry args={[0.13, 0.13, 0.13]} />
+            </mesh>
+          </group>
+          {/* Head-tracking Vendor Head with Mustache & Visor Cap */}
+          <group ref={npcHeadRef} position={[0, 1.69, 0]}>
+            <mesh castShadow material={materials.npcSkin}>
+              <boxGeometry args={[0.31, 0.31, 0.3]} />
+            </mesh>
+            {/* Eyes */}
+            <mesh position={[-0.07, 0.03, 0.156]} material={materials.signDark}>
+              <boxGeometry args={[0.04, 0.04, 0.015]} />
+            </mesh>
+            <mesh position={[0.07, 0.03, 0.156]} material={materials.signDark}>
+              <boxGeometry args={[0.04, 0.04, 0.015]} />
+            </mesh>
+            {/* Friendly beard & mustache */}
+            <mesh position={[0, -0.095, 0.154]} material={materials.npcBeard}>
+              <boxGeometry args={[0.26, 0.12, 0.04]} />
+            </mesh>
+            {/* Forestry baseball cap + visor */}
+            <mesh position={[0, 0.17, 0]} castShadow material={materials.npcCap}>
+              <boxGeometry args={[0.34, 0.11, 0.33]} />
+            </mesh>
+            <mesh position={[0, 0.13, 0.21]} castShadow material={materials.npcCap}>
+              <boxGeometry args={[0.32, 0.035, 0.16]} />
+            </mesh>
+          </group>
         </group>
 
         {[

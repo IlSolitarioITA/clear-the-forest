@@ -93,6 +93,10 @@ function buildNormalMapFromHeight(heightField: Float32Array, size: number, stren
   const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
+  tex.generateMipmaps = true;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.anisotropy = 16;
   tex.needsUpdate = true;
   return tex;
 }
@@ -100,7 +104,7 @@ function buildNormalMapFromHeight(heightField: Float32Array, size: number, stren
 function createBarkTextures(
   species: 'pine' | 'oak' | 'redwood'
 ): { map: THREE.DataTexture; normalMap: THREE.DataTexture } {
-  const size = 256;
+  const size = 512;
   const colorData = new Uint8Array(size * size * 4);
   const heightField = new Float32Array(size * size);
 
@@ -167,6 +171,10 @@ function createBarkTextures(
   map.wrapS = THREE.RepeatWrapping;
   map.wrapT = THREE.RepeatWrapping;
   map.colorSpace = THREE.SRGBColorSpace;
+  map.generateMipmaps = true;
+  map.minFilter = THREE.LinearMipmapLinearFilter;
+  map.magFilter = THREE.LinearFilter;
+  map.anisotropy = 16;
   map.repeat.set(2, species === 'redwood' ? 5 : 2);
   map.needsUpdate = true;
 
@@ -179,7 +187,7 @@ function createBarkTextures(
 function createFoliageTextures(
   kind: 'needle' | 'leaf'
 ): { map: THREE.DataTexture; normalMap: THREE.DataTexture } {
-  const size = 128;
+  const size = 256;
   const colorData = new Uint8Array(size * size * 4);
   const heightField = new Float32Array(size * size);
   const seed = kind === 'needle' ? 71 : 97;
@@ -211,6 +219,10 @@ function createFoliageTextures(
   map.wrapS = THREE.RepeatWrapping;
   map.wrapT = THREE.RepeatWrapping;
   map.colorSpace = THREE.SRGBColorSpace;
+  map.generateMipmaps = true;
+  map.minFilter = THREE.LinearMipmapLinearFilter;
+  map.magFilter = THREE.LinearFilter;
+  map.anisotropy = 8;
   map.repeat.set(2, 2);
   map.needsUpdate = true;
 
@@ -283,10 +295,10 @@ function addUniformVertexColor(geo: THREE.BufferGeometry, hex: number): THREE.Bu
 }
 
 function createStumpGeometry(radiusTop: number, radiusBottom: number, height: number): THREE.BufferGeometry {
-  const bark = new THREE.CylinderGeometry(radiusTop, radiusBottom, height + 0.35, 9, 1, false);
+  const bark = new THREE.CylinderGeometry(radiusTop, radiusBottom, height + 0.35, 14, 1, false);
   bark.translate(0, (height - 0.35) * 0.5, 0);
 
-  const cutCap = new THREE.CylinderGeometry(radiusTop * 0.86, radiusTop * 0.86, 0.05, 9);
+  const cutCap = new THREE.CylinderGeometry(radiusTop * 0.86, radiusTop * 0.86, 0.05, 14);
   cutCap.translate(0, height + 0.01, 0);
 
   const merged = mergeGeometries(
@@ -299,14 +311,14 @@ function createStumpGeometry(radiusTop: number, radiusBottom: number, height: nu
 }
 
 function createLogGeometry(): THREE.BufferGeometry {
-  const body = new THREE.CylinderGeometry(0.2, 0.22, 1.48, 8);
+  const body = new THREE.CylinderGeometry(0.2, 0.22, 1.48, 12);
   body.rotateZ(Math.PI / 2);
 
-  const capL = new THREE.CylinderGeometry(0.17, 0.17, 0.03, 8);
+  const capL = new THREE.CylinderGeometry(0.17, 0.17, 0.03, 12);
   capL.rotateZ(Math.PI / 2);
   capL.translate(-0.74, 0, 0);
 
-  const capR = new THREE.CylinderGeometry(0.17, 0.17, 0.03, 8);
+  const capR = new THREE.CylinderGeometry(0.17, 0.17, 0.03, 12);
   capR.rotateZ(Math.PI / 2);
   capR.translate(0.74, 0, 0);
 
@@ -329,25 +341,25 @@ function createPineGeometries(): {
   canopy: THREE.BufferGeometry;
   stump: THREE.BufferGeometry;
 } {
-  const trunkPart = new THREE.CylinderGeometry(0.13, 0.35, 3.8, 9);
+  const trunkPart = new THREE.CylinderGeometry(0.13, 0.35, 3.8, 12);
   trunkPart.translate(0, 1.6, 0);
 
-  // 4 organically perturbed bough tiers instead of flat cones
-  const c1 = new THREE.ConeGeometry(2.1, 2.7, 10);
+  // 4 organically perturbed bough tiers with smoother radial segmentation
+  const c1 = new THREE.ConeGeometry(2.1, 2.7, 14);
   perturbConiferTier(c1, 1.1, 0.14);
   c1.translate(0, 3.25, 0);
 
-  const c2 = new THREE.ConeGeometry(1.75, 2.6, 10);
+  const c2 = new THREE.ConeGeometry(1.75, 2.6, 14);
   perturbConiferTier(c2, 2.7, 0.13);
   c2.rotateY(0.55);
   c2.translate(0, 4.75, 0);
 
-  const c3 = new THREE.ConeGeometry(1.32, 2.35, 9);
+  const c3 = new THREE.ConeGeometry(1.32, 2.35, 12);
   perturbConiferTier(c3, 4.2, 0.12);
   c3.rotateY(1.1);
   c3.translate(0, 6.15, 0);
 
-  const c4 = new THREE.ConeGeometry(0.82, 2.0, 8);
+  const c4 = new THREE.ConeGeometry(0.82, 2.0, 12);
   perturbConiferTier(c4, 5.9, 0.1);
   c4.rotateY(1.7);
   c4.translate(0, 7.35, 0);
@@ -373,7 +385,7 @@ function createOakGeometries(): {
   canopy: THREE.BufferGeometry;
   stump: THREE.BufferGeometry;
 } {
-  const mainTrunk = new THREE.CylinderGeometry(0.24, 0.48, 4.2, 9);
+  const mainTrunk = new THREE.CylinderGeometry(0.24, 0.48, 4.2, 12);
   mainTrunk.translate(0, 1.8, 0);
 
   const branch1 = new THREE.CylinderGeometry(0.1, 0.2, 2.0, 7);

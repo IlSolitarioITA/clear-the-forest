@@ -4,20 +4,15 @@ import {
   Axe,
   Backpack,
   Bot,
-  Camera,
   Coins,
   Flame,
   Fuel,
   Gauge,
-  Home,
-  Save,
+  MessageSquareQuote,
   Settings,
-  ShieldCheck,
   Sparkles,
   Trees,
   Truck,
-  Volume2,
-  VolumeX,
   X,
 } from 'lucide-react';
 import {
@@ -98,7 +93,8 @@ export function GameHUD() {
   const stumpsClearedCount = useGameStore((s) => s.stumpsClearedCount);
   const totalTrees = useGameStore((s) => s.totalTrees);
   const fps = useGameStore((s) => s.fps);
-  const audioMuted = useGameStore((s) => s.audioMuted);
+  const showFps = useGameStore((s) => s.showFps);
+  const npcDialogue = useGameStore((s) => s.npcDialogue);
   const cameraMode = useGameStore((s) => s.cameraMode);
   const pointerLocked = useGameStore((s) => s.pointerLocked);
   const targetTree = useGameStore((s) => s.targetTree);
@@ -108,16 +104,12 @@ export function GameHUD() {
   const dismissStorageWarning = useGameStore((s) => s.dismissStorageWarning);
   const setSettingsOpen = useGameStore((s) => s.setSettingsOpen);
   const setUpgradeModalOpen = useGameStore((s) => s.setUpgradeModalOpen);
-  const setLegalModalOpen = useGameStore((s) => s.setLegalModalOpen);
-  const toggleAudioMuted = useGameStore((s) => s.toggleAudioMuted);
-  const saveGame = useGameStore((s) => s.saveGame);
-  const returnToHome = useGameStore((s) => s.returnToHome);
   const keybindings = useGameStore((s) => s.keybindings);
 
   const [earnToast, setEarnToast] = useState<number | null>(null);
-  const [savedToast, setSavedToast] = useState(false);
   const [memeToast, setMemeToast] = useState<string | null>(null);
   const [fuelToast, setFuelToast] = useState<string | null>(null);
+  const [npcToast, setNpcToast] = useState<string | null>(null);
 
   useEffect(() => {
     if (!edgeMeme) return;
@@ -132,6 +124,13 @@ export function GameHUD() {
     const t = window.setTimeout(() => setFuelToast(null), 3200);
     return () => window.clearTimeout(t);
   }, [fuelNotice]);
+
+  useEffect(() => {
+    if (!npcDialogue) return;
+    setNpcToast(npcDialogue.text);
+    const t = window.setTimeout(() => setNpcToast(null), 4600);
+    return () => window.clearTimeout(t);
+  }, [npcDialogue]);
 
   // Auto-save every 20 seconds + immediate save on tab hide / page reload (F5)
   useEffect(() => {
@@ -167,13 +166,6 @@ export function GameHUD() {
     const t = window.setTimeout(() => setEarnToast(null), 1100);
     return () => window.clearTimeout(t);
   }, [lastEarned]);
-
-  const handleManualSave = () => {
-    if (saveGame()) {
-      setSavedToast(true);
-      window.setTimeout(() => setSavedToast(false), 1600);
-    }
-  };
 
   const isTotalMode = gameMode === 'total';
   const totalGoal = isTotalMode ? totalTrees * 2 : totalTrees;
@@ -228,7 +220,6 @@ export function GameHUD() {
   const kCam = formatKeyCode(keybindings.cameraToggle);
   const kUpg = formatKeyCode(keybindings.upgrade);
   const kMap = formatKeyCode(keybindings.minimap);
-  const kMute = formatKeyCode(keybindings.mute);
   const kSprint = formatKeyCode(keybindings.sprint);
   const kTool = formatKeyCode(keybindings.hotbarTool);
   const kCan = formatKeyCode(keybindings.hotbarJerrycan);
@@ -337,82 +328,32 @@ export function GameHUD() {
             </div>
           </div>
 
-          {/* Right: Mute (M), Save, Camera Mode, Live FPS & Settings */}
+          {/* Right: Slim Menu / Pause Button (+ optional FPS badge toggled in Settings) */}
           <div className="pointer-events-auto flex items-center gap-2">
-            <button
-              type="button"
-              onClick={toggleAudioMuted}
-              className={`flex cursor-pointer items-center gap-1.5 rounded-xl border px-2.5 py-2 text-xs font-semibold shadow-lg backdrop-blur-md transition active:scale-[0.98] ${
-                audioMuted
-                  ? 'border-rose-400/40 bg-rose-950/70 text-rose-300'
-                  : 'border-white/15 bg-slate-950/75 text-slate-200 hover:bg-slate-900'
-              }`}
-              title="Audio Mute / Unmute (N)"
-            >
-              {audioMuted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4 text-emerald-400" />}
-              <kbd className="hidden rounded bg-slate-800 px-1 py-0.5 font-mono text-[10px] text-slate-300 sm:inline">
-                {kMute}
-              </kbd>
-            </button>
-
-            <button
-              type="button"
-              onClick={handleManualSave}
-              className="flex cursor-pointer items-center gap-1.5 rounded-xl border border-white/15 bg-slate-950/75 px-2.5 py-2 text-xs font-semibold text-slate-200 shadow-lg backdrop-blur-md transition hover:border-emerald-400/40 hover:bg-slate-900 active:scale-[0.98]"
-              title="Salva Partita in Locale"
-            >
-              <Save className="h-4 w-4 text-sky-400" />
-              <span className="hidden sm:inline">{savedToast ? 'Salvato!' : 'Salva Ora'}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={returnToHome}
-              className="flex cursor-pointer items-center gap-1.5 rounded-xl border border-white/15 bg-slate-950/75 px-2.5 py-2 text-xs font-semibold text-slate-200 shadow-lg backdrop-blur-md transition hover:border-emerald-400/40 hover:bg-slate-900 active:scale-[0.98]"
-              title="Salva e Torna alla Home Page"
-            >
-              <Home className="h-4 w-4 text-emerald-400" />
-              <span className="hidden lg:inline">Home</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setLegalModalOpen(true)}
-              className="flex cursor-pointer items-center gap-1.5 rounded-xl border border-white/15 bg-slate-950/75 px-2.5 py-2 text-xs font-semibold text-slate-300 shadow-lg backdrop-blur-md transition hover:border-emerald-400/40 hover:text-white active:scale-[0.98]"
-              title="Privacy, GDPR & Note Legali"
-            >
-              <ShieldCheck className="h-4 w-4 text-emerald-400" />
-            </button>
-
-            {!inHarvester && (
-              <div className="hidden items-center gap-1.5 rounded-xl border border-white/15 bg-slate-950/75 px-3 py-2 text-xs font-semibold text-slate-200 shadow-lg backdrop-blur-md 2xl:flex">
-                <Camera className="h-3.5 w-3.5 text-emerald-400" />
-                <span>{cameraMode === 'third' ? '3ª' : '1ª'}</span>
-                <kbd className="rounded bg-slate-800 px-1 py-0.5 font-mono text-[10px] text-slate-300">
-                  {kCam}
-                </kbd>
+            {showFps && (
+              <div className="flex items-center gap-1.5 rounded-xl border border-white/15 bg-slate-950/75 px-2.5 py-2 shadow-lg backdrop-blur-md">
+                <Gauge className="h-4 w-4 text-sky-400" />
+                <span
+                  className={`font-mono text-xs font-bold sm:text-sm ${
+                    fps >= 55 ? 'text-emerald-400' : fps >= 35 ? 'text-amber-400' : 'text-rose-400'
+                  }`}
+                >
+                  {fps}
+                </span>
               </div>
             )}
-
-            <div className="flex items-center gap-1.5 rounded-xl border border-white/15 bg-slate-950/75 px-2.5 py-2 shadow-lg backdrop-blur-md">
-              <Gauge className="h-4 w-4 text-sky-400" />
-              <span
-                className={`font-mono text-xs font-bold sm:text-sm ${
-                  fps >= 55 ? 'text-emerald-400' : fps >= 35 ? 'text-amber-400' : 'text-rose-400'
-                }`}
-              >
-                {fps}
-              </span>
-            </div>
 
             <button
               type="button"
               onClick={() => setSettingsOpen(true)}
-              className="flex cursor-pointer items-center gap-1.5 rounded-xl border border-white/15 bg-slate-950/80 px-3 py-2 text-xs font-semibold text-white shadow-lg backdrop-blur-md transition hover:border-emerald-400/50 hover:bg-slate-900/90 active:scale-[0.98]"
-              title="Impostazioni Grafiche & Audio PC"
+              className="flex cursor-pointer items-center gap-1.5 rounded-xl border border-white/15 bg-slate-950/80 px-3.5 py-2 text-xs font-semibold text-white shadow-lg backdrop-blur-md transition hover:border-emerald-400/50 hover:bg-slate-900/90 active:scale-[0.98]"
+              title="Menu, Impostazioni, Comandi e Salvataggio (ESC)"
             >
-              <Settings className="h-4 w-4 text-slate-200" />
-              <span className="hidden xl:inline">Impostazioni</span>
+              <Settings className="h-4 w-4 text-emerald-400" />
+              <span>Menu</span>
+              <kbd className="hidden rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-slate-300 sm:inline">
+                ESC
+              </kbd>
             </button>
           </div>
         </div>
@@ -430,6 +371,17 @@ export function GameHUD() {
             >
               <X className="h-3.5 w-3.5" />
             </button>
+          </div>
+        )}
+
+        {/* Kiosk NPC Vendor Dynamic Subtitle Bubble */}
+        {npcToast && (
+          <div className="flex max-w-lg items-center gap-2.5 rounded-2xl border border-emerald-400/45 bg-slate-950/90 px-4 py-2 text-xs font-medium text-slate-100 shadow-2xl backdrop-blur-md sm:text-sm">
+            <MessageSquareQuote className="h-4 w-4 shrink-0 text-emerald-400" />
+            <div>
+              <span className="mr-1.5 font-bold text-emerald-300">Beppe (Chiosco):</span>
+              <span className="italic">&ldquo;{npcToast}&rdquo;</span>
+            </div>
           </div>
         )}
 

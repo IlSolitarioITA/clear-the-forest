@@ -38,6 +38,7 @@ function FpsSampler() {
 
 function SceneContent() {
   const aoEnabled = useGameStore((s) => s.graphics.aoEnabled);
+  const renderScale = useGameStore((s) => s.graphics.renderScale);
   const appScreen = useGameStore((s) => s.appScreen);
 
   return (
@@ -61,10 +62,10 @@ function SceneContent() {
       {aoEnabled && (
         <EffectComposer multisampling={4}>
           <N8AO
-            halfRes
-            aoRadius={1.8}
+            halfRes={renderScale < 1.0}
+            aoRadius={1.65}
             distanceFalloff={0.85}
-            intensity={1.55}
+            intensity={1.45}
             quality="medium"
           />
         </EffectComposer>
@@ -79,7 +80,8 @@ export function WorldScene() {
   const renderScale = useGameStore((s) => s.graphics.renderScale);
   const shadowQuality = useGameStore((s) => s.graphics.shadowQuality);
 
-  const dpr = Math.min(2, (typeof window !== 'undefined' ? window.devicePixelRatio : 1) * renderScale);
+  const nativeDpr = typeof window !== 'undefined' ? Math.min(window.devicePixelRatio || 1, 2) : 1;
+  const dpr = Math.max(0.75, Math.min(2, nativeDpr * renderScale));
 
   return (
     <Canvas
