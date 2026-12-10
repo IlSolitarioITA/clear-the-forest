@@ -8,6 +8,7 @@ import {
   type GameMode,
   type ShadowQuality,
 } from '../config/constants';
+import { ENABLE_CREATIVE_TEST_MODE } from '../config/devFlags';
 import {
   CARRY_CAPACITY_LEVELS,
   getHarvesterSpec,
@@ -215,7 +216,12 @@ export function validateAndSanitizeSave(raw: unknown, fallbackSlotId = 0): Saved
     clearedBitCount,
     sanitizeInt(obj.stumpsClearedCount, 0, felledCount, clearedBitCount)
   );
-  const gameMode: GameMode = obj.gameMode === 'total' ? 'total' : 'classic';
+  const gameMode: GameMode =
+    obj.gameMode === 'total'
+      ? 'total'
+      : obj.gameMode === 'creative' && ENABLE_CREATIVE_TEST_MODE
+        ? 'creative'
+        : 'classic';
 
   const shoulderCap = CARRY_CAPACITY_LEVELS[carryLevel];
   const harvesterCap = harvesterLevel > 0 ? getHarvesterSpec(harvesterLevel).cargoCapacity : 0;

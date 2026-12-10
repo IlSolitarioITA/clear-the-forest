@@ -17,6 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import { JERRYCAN_COST, JERRYCAN_FUEL_AMOUNT, MAX_JERRYCANS } from '../config/constants';
+import { isCreativeTestActive } from '../config/devFlags';
 import {
   CARRY_CAPACITY_LEVELS,
   DRONE_COSTS,
@@ -88,6 +89,8 @@ export function UpgradeModal() {
   const open = useGameStore((s) => s.upgradeModalOpen);
   const setOpen = useGameStore((s) => s.setUpgradeModalOpen);
   const money = useGameStore((s) => s.money);
+  const gameMode = useGameStore((s) => s.gameMode);
+  const isCreative = isCreativeTestActive(gameMode);
   const carryLevel = useGameStore((s) => s.carryLevel);
   const toolTier = useGameStore((s) => s.toolTier);
   const unlockedToolTier = useGameStore((s) => s.unlockedToolTier);
@@ -502,14 +505,17 @@ export function UpgradeModal() {
                   <Check className="h-4 w-4" />
                   Equipaggiato
                 </div>
-              ) : isOwned ? (
+              ) : isOwned || (isCreative && isToolEntry) ? (
                 <button
                   type="button"
-                  onClick={() => equipToolTier(entry.tier!)}
+                  onClick={() => {
+                    equipToolTier(entry.tier!);
+                    flashPurchase(entry.id);
+                  }}
                   className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-sky-400 py-3 text-xs font-extrabold text-slate-950 transition hover:bg-sky-300 active:scale-[0.98]"
                 >
                   <Sparkles className="h-4 w-4" />
-                  Equipaggia
+                  {isCreative && !isOwned ? 'Sblocca & Equipaggia (GRATIS)' : 'Equipaggia'}
                 </button>
               ) : isNextUnlockable && toolSpec !== null ? (
                 <button

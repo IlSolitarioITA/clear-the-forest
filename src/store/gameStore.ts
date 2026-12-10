@@ -13,6 +13,10 @@ import {
   type ShadowQuality,
 } from '../config/constants';
 import {
+  CREATIVE_STARTING_MONEY,
+  isCreativeTestActive,
+} from '../config/devFlags';
+import {
   DEFAULT_KEYBINDINGS,
   loadKeybindings,
   saveKeybindings,
@@ -457,14 +461,15 @@ export const useGameStore = create<GameState>((set, get) => ({
     const cleanSlot = customSlotName?.trim().slice(0, 32) || `Foresta #${slotId + 1}`;
     const cleanPlayer = customPlayerName?.trim().slice(0, 24) || 'Boscaiolo';
 
+    const creative = isCreativeTestActive(mode);
     set((s) => ({
       appScreen: 'playing',
       activeSlotId: slotId,
       slotName: cleanSlot,
       playerName: cleanPlayer,
-      gameMode: mode,
+      gameMode: creative ? 'creative' : mode === 'total' ? 'total' : 'classic',
       forestRevision: s.forestRevision + 1,
-      money: 0,
+      money: creative ? CREATIVE_STARTING_MONEY : 0,
       carriedLogs: [],
       carryLevel: 0,
       shoulderCapacity: CARRY_CAPACITY_LEVELS[0],
@@ -742,10 +747,11 @@ export const useGameStore = create<GameState>((set, get) => ({
     const needed = HARVESTER_MAX_FUEL - s.harvesterFuel;
     if (needed <= 0.05) return false;
     const toAdd = Math.min(needed, liters);
-    const cost = Math.ceil(toAdd * PUMP_COST_PER_LITER);
-    if (s.money < cost) return false;
+    const creative = isCreativeTestActive(s.gameMode);
+    const cost = creative ? 0 : Math.ceil(toAdd * PUMP_COST_PER_LITER);
+    if (!creative && s.money < cost) return false;
     set({
-      money: s.money - cost,
+      money: creative ? s.money : s.money - cost,
       harvesterFuel: Math.min(HARVESTER_MAX_FUEL, s.harvesterFuel + toAdd),
       pumpSessionLiters: s.pumpSessionLiters + toAdd,
       pumpSessionCost: s.pumpSessionCost + cost,
@@ -766,10 +772,11 @@ export const useGameStore = create<GameState>((set, get) => ({
     const needed = maxFuel - s.truckFuel;
     if (needed <= 0.05) return false;
     const toAdd = Math.min(needed, liters);
-    const cost = Math.ceil(toAdd * PUMP_COST_PER_LITER);
-    if (s.money < cost) return false;
+    const creative = isCreativeTestActive(s.gameMode);
+    const cost = creative ? 0 : Math.ceil(toAdd * PUMP_COST_PER_LITER);
+    if (!creative && s.money < cost) return false;
     set({
-      money: s.money - cost,
+      money: creative ? s.money : s.money - cost,
       truckFuel: Math.min(maxFuel, s.truckFuel + toAdd),
       pumpSessionLiters: s.pumpSessionLiters + toAdd,
       pumpSessionCost: s.pumpSessionCost + cost,
@@ -779,13 +786,14 @@ export const useGameStore = create<GameState>((set, get) => ({
   },
   buyJerrycan: () => {
     const s = get();
-    const hasVehicle = s.harvesterLevel > 0 || s.truckLevel > 0;
-    if (!hasVehicle || s.jerrycans >= MAX_JERRYCANS || s.money < JERRYCAN_COST) {
+    const creative = isCreativeTestActive(s.gameMode);
+    const hasVehicle = creative || s.harvesterLevel > 0 || s.truckLevel > 0;
+    if (!hasVehicle || s.jerrycans >= MAX_JERRYCANS || (!creative && s.money < JERRYCAN_COST)) {
       return false;
     }
     audioEngine.playUpgradeChime();
     set({
-      money: s.money - JERRYCAN_COST,
+      money: creative ? s.money : s.money - JERRYCAN_COST,
       jerrycans: s.jerrycans + 1,
       jerrycanFuel: s.jerrycans === 0 ? JERRYCAN_FUEL_AMOUNT : s.jerrycanFuel,
     });
@@ -997,7 +1005,8 @@ export const useGameStore = create<GameState>((set, get) => ({
   },
   buyUpgrade: (key) => {
     const s = get();
-    const cost = getNextUpgradeCost(key, {
+    const creative = isCreativeTestActive(s.gameMode);
+    const rawCost = getNextUpgradeCost(key, {
       carryLevel: s.carryLevel,
       toolTier: s.unlockedToolTier,
       speedLevel: s.speedLevel,
@@ -1006,7 +1015,9 @@ export const useGameStore = create<GameState>((set, get) => ({
       truckLevel: s.truckLevel,
       droneCount: s.droneCount,
     });
-    if (cost === null || s.money < cost) return false;
+    if (rawCost === null) return false;
+    const cost = creative ? 0 : rawCost;
+    if (!creative && s.money < cost) return false;
 
     if (key === 'carry') {
       const nextLevel = s.carryLevel + 1;
@@ -1060,6 +1071,17 @@ export const useGameStore = create<GameState>((set, get) => ({
   },
   equipToolTier: (tier) => {
     const s = get();
+    const creative = isCreativeTestActive(s.gameMode);
+    if (creative && tier >= 1 && tier <= 5) {
+      set({
+        toolTier: tier,
+        unlockedToolTier: Math.max(s.unlockedToolTier, tier),
+        toolHeat: 0,
+        toolOverheated: false,
+      });
+      get().saveGame();
+      return;
+    }
     if (tier >= 1 && tier <= s.unlockedToolTier) {
       set({ toolTier: tier, toolHeat: 0, toolOverheated: false });
       get().saveGame();

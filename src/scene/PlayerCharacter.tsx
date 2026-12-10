@@ -22,6 +22,7 @@ import {
   TreeSpecies,
   TreeState,
 } from '../config/constants';
+import { isCreativeTestActive } from '../config/devFlags';
 import { formatKeyCode, isActionHeld, isKeyCodeMatch } from '../config/keybindings';
 import {
   computeEffectiveCutDamage,
@@ -460,7 +461,8 @@ export function PlayerCharacter() {
       }
 
       if (isKeyCodeMatch(e.code, kb.interact) && !e.repeat) {
-        const fuelStationUnlocked = state.harvesterLevel > 0 || state.truckLevel > 0;
+        const fuelStationUnlocked =
+          state.harvesterLevel > 0 || state.truckLevel > 0 || isCreativeTestActive(state.gameMode);
         const px = worldSim.playerPos.x;
         const pz = worldSim.playerPos.z;
 
@@ -748,7 +750,8 @@ export function PlayerCharacter() {
     }
 
     // Fuel Station on-foot proximity, hose tether limit, jerrycan pouring & contextual E prompt
-    const fuelStationUnlocked = store.harvesterLevel > 0 || store.truckLevel > 0;
+    const fuelStationUnlocked =
+      store.harvesterLevel > 0 || store.truckLevel > 0 || isCreativeTestActive(store.gameMode);
     const inFuelBayOnFoot =
       fuelStationUnlocked &&
       Math.abs(worldSim.playerPos.x - FUEL_STATION_X) <= FUEL_ZONE_HALF_W + 1.2 &&

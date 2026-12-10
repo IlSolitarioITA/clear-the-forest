@@ -15,6 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import { TOTAL_TREES, type GameMode } from '../config/constants';
+import { ENABLE_CREATIVE_TEST_MODE } from '../config/devFlags';
 import { getToolSpec } from '../config/upgrades';
 import { useGameStore } from '../store/gameStore';
 
@@ -428,6 +429,28 @@ export function HomePage() {
                       dell&apos;albero originale).
                     </div>
                   </button>
+
+                  {ENABLE_CREATIVE_TEST_MODE && (
+                    <button
+                      type="button"
+                      onClick={() => setDraftMode('creative')}
+                      className={`cursor-pointer rounded-xl border p-3 text-left transition ${
+                        draftMode === 'creative'
+                          ? 'border-fuchsia-400 bg-fuchsia-500/15'
+                          : 'border-white/10 bg-slate-800/60 hover:bg-slate-800'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between text-xs font-bold text-fuchsia-300">
+                        <span>Creativa (Test) — Accesso Immediato</span>
+                        <span className="rounded bg-fuchsia-500/25 px-1.5 py-0.5 font-mono text-[10px] text-fuchsia-200">
+                          DEV TEST
+                        </span>
+                      </div>
+                      <div className="mt-0.5 text-[11px] text-slate-300">
+                        Fondi illimitati, tutti gli attrezzi, Camion, Harvester, Droni e Stazione Carburante subito sbloccabili.
+                      </div>
+                    </button>
+                  )}
                 </div>
               </div>
             </div>

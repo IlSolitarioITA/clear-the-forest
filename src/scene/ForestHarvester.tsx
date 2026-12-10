@@ -21,7 +21,7 @@ import { getHarvesterSpec } from '../config/upgrades';
 import { audioEngine } from '../engine/audioEngine';
 import { STATIC_BOX_COLLIDERS } from '../engine/collisionSystem';
 import { damageTree, getForestData, queryChoppableTargetsInRadius } from '../engine/forestData';
-import { getTerrainHeight } from '../engine/terrainMath';
+import { getTerrainHeight, sampleVehicleTerrainPose } from '../engine/terrainMath';
 import { spawnFlyingLog, spawnWoodChips, worldSim } from '../engine/worldSim';
 import { useGameStore } from '../store/gameStore';
 
@@ -33,6 +33,7 @@ const _quat = new THREE.Quaternion();
 const _euler = new THREE.Euler();
 const _scale = new THREE.Vector3();
 const _lookTarget = new THREE.Vector3();
+const _harvPose = { y: 0, pitch: 0, roll: 0, forwardSlope: 0 };
 const _nearbyBuf: number[] = [];
 
 export function ForestHarvester() {
@@ -49,6 +50,9 @@ export function ForestHarvester() {
   const trackWheelRefs = useRef<Array<THREE.Group | null>>([]);
   const leftTrackSpinRef = useRef(0);
   const rightTrackSpinRef = useRef(0);
+  const smoothYRef = useRef<number | null>(null);
+  const smoothPitchRef = useRef(0);
+  const smoothRollRef = useRef(0);
   const cargoMeshRef = useRef<THREE.InstancedMesh>(null);
 
   const keysRef = useRef<Set<string>>(new Set());
@@ -349,15 +353,33 @@ export function ForestHarvester() {
       camera.lookAt(_lookTarget);
     }
 
-    // Anchor Harvester to terrain height & compute subtle pitch/roll slope alignment
+    // 4-point terrain alignment (tracks pitch & roll smoothly on steep slopes with zero clipping)
     const hx = worldSim.harvesterPos.x;
     const hz = worldSim.harvesterPos.z;
-    const hy = getTerrainHeight(hx, hz);
+    sampleVehicleTerrainPose(hx, hz, worldSim.harvesterYaw, 1.18, 1.65, -1.65, _harvPose);
+
+    const alignLerp = Math.min(1, dt * 10);
+    if (smoothYRef.current === null) {
+      smoothYRef.current = _harvPose.y;
+      smoothPitchRef.current = _harvPose.pitch;
+      smoothRollRef.current = _harvPose.roll;
+    } else {
+      smoothYRef.current += (_harvPose.y - smoothYRef.current) * alignLerp;
+      smoothPitchRef.current += (_harvPose.pitch - smoothPitchRef.current) * alignLerp;
+      smoothRollRef.current += (_harvPose.roll - smoothRollRef.current) * alignLerp;
+    }
+
+    const hy = smoothYRef.current;
     worldSim.harvesterPos.y = hy;
 
     if (rootRef.current) {
       rootRef.current.position.set(hx, hy, hz);
-      rootRef.current.rotation.y = worldSim.harvesterYaw;
+      rootRef.current.rotation.order = 'YXZ';
+      rootRef.current.rotation.set(
+        smoothPitchRef.current,
+        worldSim.harvesterYaw,
+        smoothRollRef.current
+      );
     }
 
     // Animate boom arm & felling head when cutting

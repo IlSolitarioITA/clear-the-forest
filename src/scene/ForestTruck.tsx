@@ -20,7 +20,7 @@ import { getTruckSpec } from '../config/upgrades';
 import { audioEngine } from '../engine/audioEngine';
 import { resolveVehicleTreeCollisions, STATIC_BOX_COLLIDERS } from '../engine/collisionSystem';
 import { getForestData } from '../engine/forestData';
-import { getTerrainHeight } from '../engine/terrainMath';
+import { getTerrainHeight, sampleVehicleTerrainPose } from '../engine/terrainMath';
 import { spawnFlyingLog, worldSim } from '../engine/worldSim';
 import { useGameStore } from '../store/gameStore';
 
@@ -32,6 +32,7 @@ const _quat = new THREE.Quaternion();
 const _euler = new THREE.Euler();
 const _scale = new THREE.Vector3();
 const _lookTarget = new THREE.Vector3();
+const _truckPose = { y: 0, pitch: 0, roll: 0, forwardSlope: 0 };
 
 export function ForestTruck() {
   const { camera, gl } = useThree();
@@ -45,6 +46,10 @@ export function ForestTruck() {
   const wheelSpinRefs = useRef<Array<THREE.Group | null>>([]);
   const steerAngleRef = useRef(0);
   const wheelSpinRef = useRef(0);
+  const velForwardRef = useRef(0);
+  const smoothYRef = useRef<number | null>(null);
+  const smoothPitchRef = useRef(0);
+  const smoothRollRef = useRef(0);
 
   const keysRef = useRef<Set<string>>(new Set());
   const rightDragRef = useRef(false);
@@ -164,7 +169,22 @@ export function ForestTruck() {
     if (!driving) {
       keys.clear();
       rightDragRef.current = false;
+      velForwardRef.current *= Math.max(0, 1 - dt * 6);
     }
+
+    const frontWheelZ = truckLevel === 1 ? 1.55 : truckLevel === 2 ? 1.85 : 2.2;
+    const rearWheelZ = truckLevel === 1 ? -1.35 : truckLevel === 2 ? -1.98 : -2.8;
+
+    // Sample current 4-wheel terrain contact before moving so slope gravity affects driving dynamics
+    sampleVehicleTerrainPose(
+      worldSim.truckPos.x,
+      worldSim.truckPos.z,
+      worldSim.truckYaw,
+      1.12,
+      frontWheelZ,
+      rearWheelZ,
+      _truckPose
+    );
 
     if (driving) {
       const kb = store.keybindings;
@@ -179,17 +199,42 @@ export function ForestTruck() {
 
       const hasFuel = store.truckFuel > 0.05;
       const turbo = hasFuel && isActionHeld(keys, kb.sprint);
-      // Empty tank drops Truck to 18% limp speed until refueled
-      const moveSpeed = spec.driveSpeed * (hasFuel ? (turbo ? 1.35 : 1.0) : 0.18);
+      const maxSpeed = spec.driveSpeed * (hasFuel ? (turbo ? 1.35 : 1.0) : 0.18);
+
+      // Realistic uphill load resistance & downhill gravity coasting
+      const cargoLoadRatio = Math.min(1, store.truckCargo.length / Math.max(10, spec.maxWeight * 0.7));
+      const slopeGravity = -_truckPose.forwardSlope * (10.5 + cargoLoadRatio * 3.5);
+      const uphillFactor =
+        _truckPose.forwardSlope > 0.04
+          ? Math.max(0.62, 1 - _truckPose.forwardSlope * (0.95 + cargoLoadRatio * 0.45))
+          : 1.0;
+
+      if (Math.abs(fwd) > 0.02) {
+        const targetVel = fwd * maxSpeed * uphillFactor + Math.max(0, slopeGravity * 0.28);
+        velForwardRef.current += (targetVel - velForwardRef.current) * Math.min(1, dt * 6.5);
+      } else {
+        // Coasting: apply downhill gravity roll + gentle rolling resistance
+        velForwardRef.current += slopeGravity * dt;
+        const coastDrag = Math.abs(_truckPose.forwardSlope) > 0.04 ? 1.6 : 4.2;
+        velForwardRef.current *= Math.max(0, 1 - dt * coastDrag);
+        if (Math.abs(velForwardRef.current) < 0.06 && Math.abs(_truckPose.forwardSlope) < 0.04) {
+          velForwardRef.current = 0;
+        }
+      }
+      velForwardRef.current = Math.max(
+        -maxSpeed * 0.78,
+        Math.min(maxSpeed * 1.28, velForwardRef.current)
+      );
 
       // Steering works smoothly when moving (and gently at standstill)
-      const steerFactor = Math.abs(fwd) > 0.05 ? (fwd >= 0 ? 1 : -1) : 0.45;
+      const moveVel = velForwardRef.current;
+      const steerFactor = Math.abs(moveVel) > 0.25 ? (moveVel >= 0 ? 1 : -1) : 0.45;
       worldSim.truckYaw += turn * (hasFuel ? 2.0 : 0.95) * steerFactor * dt;
 
       // Animate front-wheel steering & all-wheel rolling rotation (zero useState!)
       const targetSteer = turn * 0.42;
       steerAngleRef.current += (targetSteer - steerAngleRef.current) * Math.min(1, dt * 11);
-      wheelSpinRef.current += ((fwd * moveSpeed) / 0.48) * dt;
+      wheelSpinRef.current += (moveVel / 0.48) * dt;
       for (let i = 0; i < 2; i++) {
         const st = wheelSteerRefs.current[i];
         if (st) st.rotation.y = steerAngleRef.current;
@@ -201,8 +246,8 @@ export function ForestTruck() {
 
       const sinY = Math.sin(worldSim.truckYaw);
       const cosY = Math.cos(worldSim.truckYaw);
-      const stepX = sinY * fwd * moveSpeed * dt;
-      const stepZ = cosY * fwd * moveSpeed * dt;
+      const stepX = sinY * moveVel * dt;
+      const stepZ = cosY * moveVel * dt;
 
       // Clean structure collision ONLY — deliberately ignores stumps while driving!
       const checkBlocked = (tx: number, tz: number) => {
@@ -286,15 +331,29 @@ export function ForestTruck() {
       camera.lookAt(_lookTarget);
     }
 
-    // Anchor Truck to terrain height
+    // 4-point terrain alignment (height, pitch & roll) with smooth suspension damping
     const tx = worldSim.truckPos.x;
     const tz = worldSim.truckPos.z;
-    const ty = getTerrainHeight(tx, tz);
+    sampleVehicleTerrainPose(tx, tz, worldSim.truckYaw, 1.12, frontWheelZ, rearWheelZ, _truckPose);
+
+    const alignLerp = Math.min(1, dt * 11);
+    if (smoothYRef.current === null) {
+      smoothYRef.current = _truckPose.y;
+      smoothPitchRef.current = _truckPose.pitch;
+      smoothRollRef.current = _truckPose.roll;
+    } else {
+      smoothYRef.current += (_truckPose.y - smoothYRef.current) * alignLerp;
+      smoothPitchRef.current += (_truckPose.pitch - smoothPitchRef.current) * alignLerp;
+      smoothRollRef.current += (_truckPose.roll - smoothRollRef.current) * alignLerp;
+    }
+
+    const ty = smoothYRef.current;
     worldSim.truckPos.y = ty;
 
     if (rootRef.current) {
       rootRef.current.position.set(tx, ty, tz);
-      rootRef.current.rotation.y = worldSim.truckYaw;
+      rootRef.current.rotation.order = 'YXZ';
+      rootRef.current.rotation.set(smoothPitchRef.current, worldSim.truckYaw, smoothRollRef.current);
     }
 
     // Rapid Drop-Off Zone unloading onto Sawmill conveyor

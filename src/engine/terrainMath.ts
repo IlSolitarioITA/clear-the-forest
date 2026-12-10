@@ -55,3 +55,70 @@ export function getTerrainGradient(
   out.slope = Math.hypot(dhdx, dhdz);
 }
 
+export interface VehicleTerrainPose {
+  y: number;
+  pitch: number;
+  roll: number;
+  forwardSlope: number;
+}
+
+/**
+ * Samples the 4 wheel/track contact corners of a vehicle (zero allocations) to compute
+ * ground-hugging chassis height, pitch (X), roll (Z) in 'YXZ' Euler order, and forward slope.
+ */
+export function sampleVehicleTerrainPose(
+  cx: number,
+  cz: number,
+  yaw: number,
+  halfWidth: number,
+  frontZ: number,
+  rearZ: number,
+  out: VehicleTerrainPose
+): void {
+  const sinY = Math.sin(yaw);
+  const cosY = Math.cos(yaw);
+
+  // Local (lx, lz) -> World (cx + lx*cosY + lz*sinY, cz - lx*sinY + lz*cosY)
+  const hFL = getTerrainHeight(
+    cx - halfWidth * cosY + frontZ * sinY,
+    cz + halfWidth * sinY + frontZ * cosY
+  );
+  const hFR = getTerrainHeight(
+    cx + halfWidth * cosY + frontZ * sinY,
+    cz - halfWidth * sinY + frontZ * cosY
+  );
+  const hRL = getTerrainHeight(
+    cx - halfWidth * cosY + rearZ * sinY,
+    cz + halfWidth * sinY + rearZ * cosY
+  );
+  const hRR = getTerrainHeight(
+    cx + halfWidth * cosY + rearZ * sinY,
+    cz - halfWidth * sinY + rearZ * cosY
+  );
+  const hCenter = getTerrainHeight(cx, cz);
+
+  const hFront = (hFL + hFR) * 0.5;
+  const hRear = (hRL + hRR) * 0.5;
+  const hLeft = (hFL + hRL) * 0.5;
+  const hRight = (hFR + hRR) * 0.5;
+
+  const wheelbase = Math.max(0.5, frontZ - rearZ);
+  const trackWidth = Math.max(0.5, halfWidth * 2);
+
+  // Positive forwardSlope = driving uphill; negative = driving downhill
+  const forwardSlope = (hFront - hRear) / wheelbase;
+  const rawPitch = -Math.atan2(hFront - hRear, wheelbase);
+  const rawRoll = Math.atan2(hRight - hLeft, trackWidth);
+
+  const pitch = Math.max(-0.48, Math.min(0.48, rawPitch));
+  const roll = Math.max(-0.42, Math.min(0.42, rawRoll));
+
+  const avg4 = (hFL + hFR + hRL + hRR) * 0.25;
+  // Lift slightly on convex crests & steep transitions so neither bumper nor rear bed clips terrain
+  const clearanceLift = Math.abs(pitch) * 0.16 + Math.abs(roll) * 0.08;
+  out.y = Math.max(avg4, hCenter - 0.02) + clearanceLift;
+  out.pitch = pitch;
+  out.roll = roll;
+  out.forwardSlope = forwardSlope;
+}
+

@@ -67,7 +67,7 @@ export const enum TreeState {
   Cleared = 3,
 }
 
-export type GameMode = 'classic' | 'total';
+export type GameMode = 'classic' | 'total' | 'creative';
 
 export const SPECIES_CONFIG = [
   {

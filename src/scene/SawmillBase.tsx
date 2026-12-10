@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import { Text } from '@react-three/drei';
 import * as THREE from 'three';
@@ -10,6 +10,7 @@ import {
   SAWMILL_CONVEYOR_START,
   TreeSpecies,
 } from '../config/constants';
+import { isCreativeTestActive } from '../config/devFlags';
 import { getEffectiveWoodValue } from '../config/upgrades';
 import { MAX_FLYING_LOGS, worldSim } from '../engine/worldSim';
 import { useGameStore } from '../store/gameStore';
@@ -63,7 +64,13 @@ const _color = new THREE.Color();
 
 export function SawmillBase() {
   const assets = useMemo(() => getTreeAssets(), []);
-  const fuelStationUnlocked = useGameStore((s) => s.harvesterLevel > 0 || s.truckLevel > 0);
+  const fuelStationUnlocked = useGameStore(
+    (s) => s.harvesterLevel > 0 || s.truckLevel > 0 || isCreativeTestActive(s.gameMode)
+  );
+
+  useEffect(() => {
+    worldSim.creativeFuelUnlocked = fuelStationUnlocked;
+  }, [fuelStationUnlocked]);
 
   // Refs mutated inside useFrame (zero useState)
   const sawCarriageRef = useRef<THREE.Group>(null);

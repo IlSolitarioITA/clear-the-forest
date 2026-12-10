@@ -190,7 +190,8 @@ export function resolvePlayerCollisions(
     }
 
     // 2b. Fuel Station collider: fenced construction site when no vehicle owned, compact pump island when operational
-    const fuelStationOperational = worldSim.harvesterSpawned || worldSim.truckSpawned;
+    const fuelStationOperational =
+      worldSim.harvesterSpawned || worldSim.truckSpawned || worldSim.creativeFuelUnlocked;
     if (!fuelStationOperational) {
       resolveCircleBox(pos, playerRadius, {
         id: 'fuel-station-construction',

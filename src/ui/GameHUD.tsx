@@ -22,6 +22,7 @@ import {
   MAX_JERRYCANS,
   SPECIES_CONFIG,
 } from '../config/constants';
+import { isCreativeTestActive } from '../config/devFlags';
 import { formatKeyCode } from '../config/keybindings';
 import {
   computeLogsWeight,
@@ -184,7 +185,8 @@ export function GameHUD() {
   const inChopRange =
     !inVehicle && activeHotbarSlot === 1 && pumpNozzleState !== 'held' && targetTree !== null;
   const currentTool = getToolSpec(toolTier);
-  const fuelStationUnlocked = harvesterLevel > 0 || truckLevel > 0;
+  const isCreative = isCreativeTestActive(gameMode);
+  const fuelStationUnlocked = isCreative || harvesterLevel > 0 || truckLevel > 0;
   const jerrycanFuelPct =
     jerrycans > 0 ? Math.round((jerrycanFuel / JERRYCAN_FUEL_AMOUNT) * 100) : 0;
   const isNozzleInserted =
@@ -234,6 +236,11 @@ export function GameHUD() {
         <div className="flex w-full items-start justify-between gap-3">
           {/* Left: Money, Carry/Cargo Capacity, Upgrade Button & Drones */}
           <div className="pointer-events-auto flex flex-wrap items-center gap-2">
+            {isCreative && (
+              <div className="rounded-xl border border-fuchsia-400/50 bg-fuchsia-950/85 px-2.5 py-2 font-mono text-[11px] font-extrabold tracking-wider text-fuchsia-200 shadow-lg backdrop-blur-md">
+                DEV TEST
+              </div>
+            )}
             <div className="relative flex items-center gap-2 rounded-xl border border-white/15 bg-slate-950/75 px-3.5 py-2 shadow-lg backdrop-blur-md">
               <Coins className="h-4 w-4 text-amber-400" />
               <span className="text-xs font-medium uppercase tracking-wider text-slate-400">
