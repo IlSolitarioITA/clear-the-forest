@@ -81,7 +81,7 @@ export function GraphicsSettingsModal() {
           {/* Shadows */}
           <div>
             <div className="mb-2 flex items-center justify-between text-sm">
-              <span className="font-medium text-slate-200">Qualità Ombre (±65m Dinamiche)</span>
+              <span className="font-medium text-slate-200">Qualità Ombre (±48m Dinamiche)</span>
               <span className="font-mono text-xs text-emerald-400 uppercase">
                 {graphics.shadowQuality}
               </span>

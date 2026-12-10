@@ -8,7 +8,6 @@ export const windUniforms = {
 
 function prepPart(geo: THREE.BufferGeometry): THREE.BufferGeometry {
   const nonIndexed = geo.index ? geo.toNonIndexed() : geo.clone();
-  // Ensure consistent attribute set (position + normal only) before merging
   if (nonIndexed.getAttribute('uv')) {
     nonIndexed.deleteAttribute('uv');
   }
@@ -16,9 +15,72 @@ function prepPart(geo: THREE.BufferGeometry): THREE.BufferGeometry {
   return nonIndexed;
 }
 
-function createPineGeometries(): { trunk: THREE.BufferGeometry; canopy: THREE.BufferGeometry } {
+function addUniformVertexColor(geo: THREE.BufferGeometry, hex: number): THREE.BufferGeometry {
+  const clean = prepPart(geo);
+  const count = clean.attributes.position.count;
+  const color = new THREE.Color(hex);
+  const colors = new Float32Array(count * 3);
+  for (let i = 0; i < count; i++) {
+    colors[i * 3] = color.r;
+    colors[i * 3 + 1] = color.g;
+    colors[i * 3 + 2] = color.b;
+  }
+  clean.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  return clean;
+}
+
+function createStumpGeometry(radiusTop: number, radiusBottom: number, height: number): THREE.BufferGeometry {
+  // Bark outer cylinder
+  const bark = new THREE.CylinderGeometry(radiusTop, radiusBottom, height + 0.35, 8, 1, false);
+  bark.translate(0, (height - 0.35) * 0.5, 0);
+
+  // Fresh-cut inner wood top disc slightly raised
+  const cutCap = new THREE.CylinderGeometry(radiusTop * 0.86, radiusTop * 0.86, 0.05, 8);
+  cutCap.translate(0, height + 0.01, 0);
+
+  const merged = mergeGeometries(
+    [addUniformVertexColor(bark, 0x8f745c), addUniformVertexColor(cutCap, 0xe8cca3)],
+    false
+  );
+  bark.dispose();
+  cutCap.dispose();
+  return merged;
+}
+
+function createLogGeometry(): THREE.BufferGeometry {
+  // Horizontal log oriented along X axis (length 1.5m, radius 0.21m)
+  const body = new THREE.CylinderGeometry(0.2, 0.22, 1.48, 8);
+  body.rotateZ(Math.PI / 2);
+
+  const capL = new THREE.CylinderGeometry(0.17, 0.17, 0.03, 8);
+  capL.rotateZ(Math.PI / 2);
+  capL.translate(-0.74, 0, 0);
+
+  const capR = new THREE.CylinderGeometry(0.17, 0.17, 0.03, 8);
+  capR.rotateZ(Math.PI / 2);
+  capR.translate(0.74, 0, 0);
+
+  const merged = mergeGeometries(
+    [
+      addUniformVertexColor(body, 0x8c7058),
+      addUniformVertexColor(capL, 0xebd1aa),
+      addUniformVertexColor(capR, 0xebd1aa),
+    ],
+    false
+  );
+  body.dispose();
+  capL.dispose();
+  capR.dispose();
+  return merged;
+}
+
+function createPineGeometries(): {
+  trunk: THREE.BufferGeometry;
+  canopy: THREE.BufferGeometry;
+  stump: THREE.BufferGeometry;
+} {
   const trunkPart = new THREE.CylinderGeometry(0.13, 0.34, 3.6, 7);
-  trunkPart.translate(0, 1.5, 0); // starts at y = -0.3 to anchor into sloped terrain
+  trunkPart.translate(0, 1.5, 0);
 
   const c1 = new THREE.ConeGeometry(1.95, 3.3, 7);
   c1.translate(0, 3.55, 0);
@@ -39,10 +101,15 @@ function createPineGeometries(): { trunk: THREE.BufferGeometry; canopy: THREE.Bu
   return {
     trunk: prepPart(trunkPart),
     canopy,
+    stump: createStumpGeometry(0.32, 0.44, 0.58),
   };
 }
 
-function createOakGeometries(): { trunk: THREE.BufferGeometry; canopy: THREE.BufferGeometry } {
+function createOakGeometries(): {
+  trunk: THREE.BufferGeometry;
+  canopy: THREE.BufferGeometry;
+  stump: THREE.BufferGeometry;
+} {
   const mainTrunk = new THREE.CylinderGeometry(0.24, 0.46, 4.1, 7);
   mainTrunk.translate(0, 1.75, 0);
 
@@ -80,11 +147,18 @@ function createOakGeometries(): { trunk: THREE.BufferGeometry; canopy: THREE.Buf
   b3.dispose();
   b4.dispose();
 
-  return { trunk, canopy };
+  return {
+    trunk,
+    canopy,
+    stump: createStumpGeometry(0.42, 0.58, 0.65),
+  };
 }
 
-function createRedwoodGeometries(): { trunk: THREE.BufferGeometry; canopy: THREE.BufferGeometry } {
-  // Monumental flared trunk
+function createRedwoodGeometries(): {
+  trunk: THREE.BufferGeometry;
+  canopy: THREE.BufferGeometry;
+  stump: THREE.BufferGeometry;
+} {
   const baseFlare = new THREE.CylinderGeometry(0.88, 1.38, 3.2, 8);
   baseFlare.translate(0, 1.0, 0);
 
@@ -95,7 +169,6 @@ function createRedwoodGeometries(): { trunk: THREE.BufferGeometry; canopy: THREE
   baseFlare.dispose();
   upperTrunk.dispose();
 
-  // Towering multi-tiered redwood crown
   const t1 = new THREE.ConeGeometry(4.1, 5.8, 8);
   t1.translate(0, 13.0, 0);
 
@@ -117,7 +190,11 @@ function createRedwoodGeometries(): { trunk: THREE.BufferGeometry; canopy: THREE
   t3.dispose();
   t4.dispose();
 
-  return { trunk, canopy };
+  return {
+    trunk,
+    canopy,
+    stump: createStumpGeometry(1.05, 1.42, 0.95),
+  };
 }
 
 function createWindFoliageMaterial(swayStrength: number, windStartY: number): THREE.MeshStandardMaterial {
@@ -173,11 +250,36 @@ function createBarkMaterial(): THREE.MeshStandardMaterial {
   });
 }
 
+function createStaticFoliageMaterial(): THREE.MeshStandardMaterial {
+  return new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    roughness: FOLIAGE_PBR.roughness,
+    metalness: FOLIAGE_PBR.metalness,
+    envMapIntensity: FOLIAGE_PBR.envMapIntensity,
+    flatShading: true,
+  });
+}
+
+function createVertexColorWoodMaterial(): THREE.MeshStandardMaterial {
+  return new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    vertexColors: true,
+    roughness: 0.91,
+    metalness: 0.0,
+    envMapIntensity: 0.22,
+    flatShading: true,
+  });
+}
+
 export interface TreeAssetBundle {
-  pine: { trunk: THREE.BufferGeometry; canopy: THREE.BufferGeometry };
-  oak: { trunk: THREE.BufferGeometry; canopy: THREE.BufferGeometry };
-  redwood: { trunk: THREE.BufferGeometry; canopy: THREE.BufferGeometry };
+  pine: { trunk: THREE.BufferGeometry; canopy: THREE.BufferGeometry; stump: THREE.BufferGeometry };
+  oak: { trunk: THREE.BufferGeometry; canopy: THREE.BufferGeometry; stump: THREE.BufferGeometry };
+  redwood: { trunk: THREE.BufferGeometry; canopy: THREE.BufferGeometry; stump: THREE.BufferGeometry };
+  logGeometry: THREE.BufferGeometry;
+  leafGeometry: THREE.BufferGeometry;
   barkMaterial: THREE.MeshStandardMaterial;
+  stumpAndLogMaterial: THREE.MeshStandardMaterial;
+  staticCanopyMaterial: THREE.MeshStandardMaterial;
   pineCanopyMaterial: THREE.MeshStandardMaterial;
   oakCanopyMaterial: THREE.MeshStandardMaterial;
   redwoodCanopyMaterial: THREE.MeshStandardMaterial;
@@ -187,11 +289,18 @@ let cachedAssets: TreeAssetBundle | null = null;
 
 export function getTreeAssets(): TreeAssetBundle {
   if (!cachedAssets) {
+    const leafGeo = new THREE.OctahedronGeometry(0.45, 0);
+    leafGeo.scale(1.2, 0.45, 0.8);
+
     cachedAssets = {
       pine: createPineGeometries(),
       oak: createOakGeometries(),
       redwood: createRedwoodGeometries(),
+      logGeometry: createLogGeometry(),
+      leafGeometry: prepPart(leafGeo),
       barkMaterial: createBarkMaterial(),
+      stumpAndLogMaterial: createVertexColorWoodMaterial(),
+      staticCanopyMaterial: createStaticFoliageMaterial(),
       pineCanopyMaterial: createWindFoliageMaterial(0.032, 1.8),
       oakCanopyMaterial: createWindFoliageMaterial(0.036, 2.8),
       redwoodCanopyMaterial: createWindFoliageMaterial(0.022, 9.5),

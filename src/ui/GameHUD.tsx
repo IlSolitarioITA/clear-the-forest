@@ -1,4 +1,15 @@
-import { Backpack, Coins, Gauge, Settings, Trees } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import {
+  AlertTriangle,
+  Axe,
+  Backpack,
+  Camera,
+  Coins,
+  Gauge,
+  Settings,
+  Trees,
+} from 'lucide-react';
+import { SPECIES_CONFIG } from '../config/constants';
 import { useGameStore } from '../store/gameStore';
 
 function formatItalianInt(n: number): string {
@@ -7,14 +18,32 @@ function formatItalianInt(n: number): string {
 
 export function GameHUD() {
   const money = useGameStore((s) => s.money);
-  const shoulderLogs = useGameStore((s) => s.shoulderLogs);
+  const carriedCount = useGameStore((s) => s.carriedLogs.length);
   const shoulderCapacity = useGameStore((s) => s.shoulderCapacity);
   const felledCount = useGameStore((s) => s.felledCount);
   const totalTrees = useGameStore((s) => s.totalTrees);
   const fps = useGameStore((s) => s.fps);
+  const cameraMode = useGameStore((s) => s.cameraMode);
+  const pointerLocked = useGameStore((s) => s.pointerLocked);
+  const targetTree = useGameStore((s) => s.targetTree);
+  const lastEarned = useGameStore((s) => s.lastEarned);
   const setSettingsOpen = useGameStore((s) => s.setSettingsOpen);
 
+  const [earnToast, setEarnToast] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (!lastEarned) return;
+    setEarnToast(lastEarned.amount);
+    const t = window.setTimeout(() => setEarnToast(null), 1100);
+    return () => window.clearTimeout(t);
+  }, [lastEarned]);
+
   const percent = totalTrees > 0 ? (felledCount / totalTrees) * 100 : 0;
+  const isFull = carriedCount >= shoulderCapacity;
+
+  const targetCfg = targetTree ? SPECIES_CONFIG[targetTree.species] : null;
+  const targetHpPct =
+    targetTree && targetTree.maxHp > 0 ? Math.max(0, (targetTree.hp / targetTree.maxHp) * 100) : 0;
 
   return (
     <div className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between p-4">
@@ -22,7 +51,7 @@ export function GameHUD() {
       <div className="flex items-start justify-between gap-4">
         {/* Left: Money & Shoulder Capacity */}
         <div className="pointer-events-auto flex items-center gap-2.5">
-          <div className="flex items-center gap-2 rounded-xl border border-white/15 bg-slate-950/75 px-3.5 py-2 shadow-lg backdrop-blur-md">
+          <div className="relative flex items-center gap-2 rounded-xl border border-white/15 bg-slate-950/75 px-3.5 py-2 shadow-lg backdrop-blur-md">
             <Coins className="h-4 w-4 text-amber-400" />
             <span className="text-xs font-medium uppercase tracking-wider text-slate-400">
               Soldi
@@ -30,15 +59,30 @@ export function GameHUD() {
             <span className="font-mono text-base font-bold text-amber-300">
               ${formatItalianInt(money)}
             </span>
+            {earnToast !== null && (
+              <span className="absolute -bottom-7 left-1/2 -translate-x-1/2 rounded-md bg-emerald-500/90 px-2 py-0.5 font-mono text-xs font-bold text-slate-950 shadow">
+                +${earnToast}
+              </span>
+            )}
           </div>
 
-          <div className="flex items-center gap-2 rounded-xl border border-white/15 bg-slate-950/75 px-3.5 py-2 shadow-lg backdrop-blur-md">
-            <Backpack className="h-4 w-4 text-emerald-400" />
-            <span className="text-xs font-medium uppercase tracking-wider text-slate-400">
+          <div
+            className={`flex items-center gap-2 rounded-xl border px-3.5 py-2 shadow-lg backdrop-blur-md transition-colors ${
+              isFull
+                ? 'border-amber-400/70 bg-amber-950/85'
+                : 'border-white/15 bg-slate-950/75'
+            }`}
+          >
+            <Backpack className={`h-4 w-4 ${isFull ? 'text-amber-300' : 'text-emerald-400'}`} />
+            <span className="text-xs font-medium uppercase tracking-wider text-slate-300">
               Spalle
             </span>
-            <span className="font-mono text-base font-bold text-white">
-              {shoulderLogs} / {shoulderCapacity}
+            <span
+              className={`font-mono text-base font-bold ${
+                isFull ? 'text-amber-300' : 'text-white'
+              }`}
+            >
+              {carriedCount} / {shoulderCapacity}
             </span>
           </div>
         </div>
@@ -66,8 +110,16 @@ export function GameHUD() {
           </div>
         </div>
 
-        {/* Right: Live FPS & PC Graphics Settings Button */}
+        {/* Right: Camera Mode, Live FPS & PC Graphics Settings */}
         <div className="pointer-events-auto flex items-center gap-2.5">
+          <div className="hidden items-center gap-1.5 rounded-xl border border-white/15 bg-slate-950/75 px-3 py-2 text-xs font-semibold text-slate-200 shadow-lg backdrop-blur-md lg:flex">
+            <Camera className="h-3.5 w-3.5 text-emerald-400" />
+            <span>{cameraMode === 'third' ? '3ª Persona' : '1ª Persona'}</span>
+            <kbd className="ml-1 rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-slate-300">
+              V
+            </kbd>
+          </div>
+
           <div className="flex items-center gap-1.5 rounded-xl border border-white/15 bg-slate-950/75 px-3 py-2 shadow-lg backdrop-blur-md">
             <Gauge className="h-4 w-4 text-sky-400" />
             <span
@@ -91,16 +143,79 @@ export function GameHUD() {
         </div>
       </div>
 
-      {/* Bottom Hint: Provisional Orbital Camera Controls */}
+      {/* Center Reticle (1st Person) + Target Tree Tooltip + Full Shoulders Alert */}
+      <div className="flex flex-col items-center justify-center gap-3">
+        {/* 1st Person Crosshair */}
+        {cameraMode === 'first' && (
+          <div className="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2">
+            <div className="relative h-5 w-5">
+              <span className="absolute top-1/2 left-0 h-0.5 w-1.5 -translate-y-1/2 rounded bg-white/90 shadow" />
+              <span className="absolute top-1/2 right-0 h-0.5 w-1.5 -translate-y-1/2 rounded bg-white/90 shadow" />
+              <span className="absolute top-0 left-1/2 h-1.5 w-0.5 -translate-x-1/2 rounded bg-white/90 shadow" />
+              <span className="absolute bottom-0 left-1/2 h-1.5 w-0.5 -translate-x-1/2 rounded bg-white/90 shadow" />
+              <span className="absolute top-1/2 left-1/2 h-1 w-1 -translate-x-1/2 -translate-y-1/2 rounded-full bg-emerald-400" />
+            </div>
+          </div>
+        )}
+
+        {/* 1st Person Pointer Lock Hint */}
+        {cameraMode === 'first' && !pointerLocked && (
+          <div className="rounded-xl border border-sky-400/35 bg-slate-950/80 px-4 py-1.5 text-xs font-medium text-sky-200 shadow-lg backdrop-blur-md">
+            Clicca sullo schermo per bloccare il cursore in 1ª Persona • Premi{' '}
+            <span className="font-mono font-bold text-white">V</span> per tornare in 3ª Persona
+          </div>
+        )}
+
+        {/* Full Shoulders Warning */}
+        {isFull && (
+          <div className="flex items-center gap-2 rounded-xl border border-amber-400/60 bg-amber-950/90 px-4 py-2 text-sm font-bold text-amber-200 shadow-xl backdrop-blur-md">
+            <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400" />
+            <span>Spalle piene! Torna alla Piazzola Scarico Legna</span>
+          </div>
+        )}
+
+        {/* Targeted Tree HP Tooltip */}
+        {targetTree && targetCfg && (
+          <div className="w-64 rounded-xl border border-white/15 bg-slate-950/85 px-4 py-2.5 shadow-2xl backdrop-blur-md">
+            <div className="mb-1.5 flex items-center justify-between text-xs">
+              <div className="flex items-center gap-1.5 font-bold text-white">
+                <Axe className="h-3.5 w-3.5 text-amber-400" />
+                <span>{targetCfg.label}</span>
+              </div>
+              <span className="font-mono font-semibold text-emerald-300">
+                {targetTree.hp} / {targetTree.maxHp} HP
+              </span>
+            </div>
+            <div className="h-2 w-full overflow-hidden rounded-full bg-slate-800">
+              <div
+                className="h-full rounded-full bg-gradient-to-r from-amber-500 to-emerald-400 transition-[width] duration-100"
+                style={{ width: `${targetHpPct}%` }}
+              />
+            </div>
+            <div className="mt-1.5 flex items-center justify-between text-[11px] text-slate-400">
+              <span>[Click Sx / F] Taglia</span>
+              <span className="font-mono text-amber-300">${targetCfg.woodValue}/tronco</span>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Bottom Controls Legend */}
       <div className="flex items-end justify-between">
-        <div className="rounded-xl border border-white/10 bg-slate-950/65 px-3.5 py-2 text-xs text-slate-300 backdrop-blur-md">
-          <span className="font-semibold text-emerald-400">Esplorazione Foresta (10.000 alberi)</span>
-          <span className="mx-2 text-slate-600">•</span>
-          <span>Click Sx: Ruota</span>
+        <div className="rounded-xl border border-white/10 bg-slate-950/70 px-3.5 py-2 text-xs text-slate-300 backdrop-blur-md">
+          <span className="font-semibold text-emerald-400">WASD</span> Muovi
           <span className="mx-1.5 text-slate-600">|</span>
-          <span>Click Dx: Sposta</span>
+          <span className="font-semibold text-white">Shift</span> Corri
           <span className="mx-1.5 text-slate-600">|</span>
-          <span>Rotella: Zoom</span>
+          <span className="font-semibold text-white">Spazio</span> Salta
+          <span className="mx-1.5 text-slate-600">|</span>
+          <span className="font-semibold text-amber-300">Click Sx / F</span> Taglia
+          <span className="mx-1.5 text-slate-600">|</span>
+          <span className="font-semibold text-white">Click Dx / Q-E</span> Ruota Camera
+          <span className="mx-1.5 text-slate-600">|</span>
+          <span className="font-semibold text-white">E</span> Raccogli
+          <span className="mx-1.5 text-slate-600">|</span>
+          <span className="font-semibold text-sky-300">V</span> 1ª/3ª Persona
         </div>
       </div>
     </div>

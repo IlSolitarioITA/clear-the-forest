@@ -13,7 +13,20 @@ export const TOTAL_CHUNKS = CHUNK_GRID_SIZE * CHUNK_GRID_SIZE;
 
 export const SPATIAL_CELL_SIZE = 10; // 10m x 10m spatial hash cells
 
-export const SHADOW_FRUSTUM_HALF = 65; // ±65m shadow frustum following camera target
+// Tighter ±48m frustum following the player for crisp high-texel-density shadows
+export const SHADOW_FRUSTUM_HALF = 48;
+
+export const INITIAL_SHOULDER_CAPACITY = 4;
+export const CHOP_RANGE = 4.6;
+export const CHOP_COOLDOWN = 0.42;
+export const AXE_DAMAGE = 18;
+
+// Sawmill drop-off zone (matches SawmillBase Piazzola di Scarico Legna)
+export const DROPOFF_CENTER_X = 5.2;
+export const DROPOFF_CENTER_Z = 4.8;
+export const DROPOFF_HALF_W = 4.1;
+export const DROPOFF_HALF_D = 3.2;
+export const SAWMILL_INTAKE_POS: readonly [number, number, number] = [1.1, 1.3, -2.65];
 
 export const FOLIAGE_PBR = {
   roughness: 0.92,
@@ -33,49 +46,68 @@ export const enum TreeSpecies {
   Redwood = 2,
 }
 
+export const enum TreeState {
+  Alive = 0,
+  Falling = 1,
+  Stump = 2,
+}
+
 export const SPECIES_CONFIG = [
   {
     id: TreeSpecies.Pine,
     key: 'pine',
     label: 'Pino',
+    logKey: 'wood',
     count: PINE_COUNT,
     minRadius: CLEARING_RADIUS + 2.5,
     maxRadius: 118,
     minSpacing: 3.1,
-    baseHp: 30,
-    woodValue: 5,
+    baseHp: 35,
+    woodValue: 8,
+    minLogs: 2,
+    maxLogs: 3,
     minScale: 0.85,
     maxScale: 1.35,
+    trunkRadius: 0.34,
   },
   {
     id: TreeSpecies.Oak,
     key: 'oak',
     label: 'Quercia',
+    logKey: 'oak_log',
     count: OAK_COUNT,
     minRadius: 115,
     maxRadius: 185,
     minSpacing: 4.1,
-    baseHp: 65,
-    woodValue: 14,
+    baseHp: 70,
+    woodValue: 20,
+    minLogs: 3,
+    maxLogs: 3,
     minScale: 0.9,
     maxScale: 1.4,
+    trunkRadius: 0.46,
   },
   {
     id: TreeSpecies.Redwood,
     key: 'redwood',
     label: 'Sequoia Gigante',
+    logKey: 'redwood_log',
     count: REDWOOD_COUNT,
     minRadius: 180,
     maxRadius: HALF_WORLD - 6,
     minSpacing: 5.4,
-    baseHp: 160,
-    woodValue: 40,
+    baseHp: 150,
+    woodValue: 55,
+    minLogs: 4,
+    maxLogs: 4,
     minScale: 0.95,
     maxScale: 1.5,
+    trunkRadius: 1.05,
   },
 ] as const;
 
 export type ShadowQuality = 'off' | 'medium' | 'high' | 'ultra';
+export type CameraMode = 'third' | 'first';
 
 export const SHADOW_MAP_SIZES: Record<ShadowQuality, number> = {
   off: 0,

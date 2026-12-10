@@ -2,6 +2,8 @@ import { useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import { Text } from '@react-three/drei';
 import * as THREE from 'three';
+import { worldSim } from '../engine/worldSim';
+import { useGameStore } from '../store/gameStore';
 
 const LOG_STACK_OFFSETS: ReadonlyArray<[number, number, number]> = [
   // Bottom row (4 logs)
@@ -92,11 +94,17 @@ export function SawmillBase() {
     };
   }, []);
 
-  // Rotate circular saw blade smoothly without touching React state
-  useFrame((_, delta) => {
+  // Rotate circular saw blade smoothly & highlight drop-off border when unloading
+  useFrame((state, delta) => {
     if (sawBladeRef.current) {
-      sawBladeRef.current.rotation.z -= delta * 9.5;
+      const unloading = worldSim.inDropoffZone && useGameStore.getState().carriedLogs.length > 0;
+      sawBladeRef.current.rotation.z -= delta * (unloading ? 18.0 : 9.5);
     }
+    const pulse = worldSim.inDropoffZone
+      ? 0.25 + Math.sin(state.clock.elapsedTime * 8) * 0.15
+      : 0;
+    materials.hazardOrange.emissive.setHex(0xd97706);
+    materials.hazardOrange.emissiveIntensity = pulse;
   });
 
   return (

@@ -10,9 +10,12 @@ import {
   TOTAL_CHUNKS,
   TOTAL_TREES,
   TreeSpecies,
+  TreeState,
   WORLD_SIZE,
 } from '../config/constants';
+import { useGameStore } from '../store/gameStore';
 import { getTerrainHeight } from './terrainMath';
+import { spawnFallingTree, spawnLeafBurst, worldSim } from './worldSim';
 
 export interface ChunkSpeciesBuckets {
   chunkId: number;
@@ -36,8 +39,9 @@ export interface ForestData {
   hp: Float32Array;
   maxHp: Float32Array;
   species: Uint8Array;
-  alive: Uint8Array;
+  state: Uint8Array; // TreeState: 0=Alive, 1=Falling, 2=Stump
   chunkId: Uint8Array;
+  localIdx: Int32Array; // index within chunk's species InstancedMesh
   // Spatial Hash Grid (flat linked-list, zero GC)
   gridDim: number;
   cellHead: Int32Array;
@@ -83,8 +87,9 @@ function generateForestData(seed = 20260401): ForestData {
   const hp = new Float32Array(count);
   const maxHp = new Float32Array(count);
   const species = new Uint8Array(count);
-  const alive = new Uint8Array(count);
+  const state = new Uint8Array(count);
   const chunkId = new Uint8Array(count);
+  const localIdx = new Int32Array(count);
 
   const gridDim = Math.ceil(WORLD_SIZE / SPATIAL_CELL_SIZE);
   const cellHead = new Int32Array(gridDim * gridDim);
@@ -119,7 +124,6 @@ function generateForestData(seed = 20260401): ForestData {
 
   let cursor = 0;
 
-  // Ring definitions with slight organic overlap between rings
   const ringSpecs = [
     {
       speciesId: TreeSpecies.Pine,
@@ -143,7 +147,7 @@ function generateForestData(seed = 20260401): ForestData {
       speciesId: TreeSpecies.Redwood,
       target: REDWOOD_COUNT,
       rMin: 178.0,
-      rMax: HALF_WORLD * 1.42, // fills corners of the 500x500m square
+      rMax: HALF_WORLD * 1.42,
       minSpacing: 5.2,
       useSquareOuter: true,
       cfg: SPECIES_CONFIG[TreeSpecies.Redwood],
@@ -160,7 +164,6 @@ function generateForestData(seed = 20260401): ForestData {
     while (placed < ring.target) {
       attempts++;
       if (attempts > ring.target * 24) {
-        // Gently relax spacing if dense pocket occurs so we always hit exact 10,000 trees
         spacing *= 0.92;
         attempts = 0;
       }
@@ -169,13 +172,10 @@ function generateForestData(seed = 20260401): ForestData {
       let z: number;
 
       if (ring.useSquareOuter) {
-        // Uniform sample inside 500x500m square outside rMin
         x = (rand() * 2 - 1) * maxCoord;
         z = (rand() * 2 - 1) * maxCoord;
-        const rSq = x * x + z * z;
-        if (rSq < rMinSq) continue;
+        if (x * x + z * z < rMinSq) continue;
       } else {
-        // Area-uniform annular sampling with slight jitter
         const u = rand();
         const r = Math.sqrt(rMinSq + u * (rMaxSq - rMinSq));
         const theta = rand() * Math.PI * 2;
@@ -198,15 +198,15 @@ function generateForestData(seed = 20260401): ForestData {
       tiltX[idx] = (rand() - 0.5) * 0.06;
       tiltZ[idx] = (rand() - 0.5) * 0.06;
       colorTint[idx] = rand();
-      hp[idx] = ring.cfg.baseHp * s;
-      maxHp[idx] = ring.cfg.baseHp * s;
+      const totalHp = Math.round(ring.cfg.baseHp * s);
+      hp[idx] = totalHp;
+      maxHp[idx] = totalHp;
       species[idx] = ring.speciesId;
-      alive[idx] = 1;
+      state[idx] = TreeState.Alive;
 
       const { chunkId: cid } = getChunkCoords(x, z);
       chunkId[idx] = cid;
 
-      // Insert into Spatial Hash Grid
       const { cell } = getGridCell(x, z, gridDim);
       nextInCell[idx] = cellHead[cell];
       cellHead[cell] = idx;
@@ -215,10 +215,11 @@ function generateForestData(seed = 20260401): ForestData {
     }
   }
 
-  // Build 5x5 chunk buckets per species (compact Int32Arrays)
   const tempBuckets: number[][][] = Array.from({ length: TOTAL_CHUNKS }, () => [[], [], []]);
   for (let i = 0; i < count; i++) {
-    tempBuckets[chunkId[i]][species[i]].push(i);
+    const bucket = tempBuckets[chunkId[i]][species[i]];
+    localIdx[i] = bucket.length;
+    bucket.push(i);
   }
 
   const chunks: ChunkSpeciesBuckets[] = new Array(TOTAL_CHUNKS);
@@ -248,8 +249,9 @@ function generateForestData(seed = 20260401): ForestData {
     hp,
     maxHp,
     species,
-    alive,
+    state,
     chunkId,
+    localIdx,
     gridDim,
     cellHead,
     nextInCell,
@@ -290,7 +292,7 @@ export function queryTreesInRadius(
       if (nx < 0 || nx >= forest.gridDim) continue;
       let idx = forest.cellHead[nz * forest.gridDim + nx];
       while (idx !== -1) {
-        if (forest.alive[idx] === 1) {
+        if (forest.state[idx] === TreeState.Alive) {
           const ddx = forest.posX[idx] - x;
           const ddz = forest.posZ[idx] - z;
           if (ddx * ddx + ddz * ddz <= rSq) {
@@ -302,4 +304,61 @@ export function queryTreesInRadius(
     }
   }
   return out.length;
+}
+
+/**
+ * Applies axe damage to a tree in the TypedArray store.
+ * Triggers impact shake, leaf particles, and realistic felling + stump swap at 0 HP.
+ */
+export function damageTree(
+  forest: ForestData,
+  treeIdx: number,
+  damage: number,
+  fallDirX: number,
+  fallDirZ: number
+): { felled: boolean; hp: number; maxHp: number; species: TreeSpecies } | null {
+  if (treeIdx < 0 || treeIdx >= forest.count) return null;
+  if (forest.state[treeIdx] !== TreeState.Alive) return null;
+
+  const sp = forest.species[treeIdx] as TreeSpecies;
+  const x = forest.posX[treeIdx];
+  const y = forest.posY[treeIdx];
+  const z = forest.posZ[treeIdx];
+  const s = forest.scale[treeIdx];
+
+  const nextHp = Math.max(0, forest.hp[treeIdx] - damage);
+  forest.hp[treeIdx] = nextHp;
+
+  if (nextHp <= 0) {
+    // Transition tree to Stump in static forest, spawn dynamic FallingTree
+    forest.state[treeIdx] = TreeState.Stump;
+    worldSim.shakingTrees.delete(treeIdx);
+    worldSim.felledQueue.push(treeIdx);
+
+    spawnFallingTree(
+      treeIdx,
+      sp,
+      x,
+      y,
+      z,
+      s,
+      forest.rotY[treeIdx],
+      forest.colorTint[treeIdx],
+      fallDirX,
+      fallDirZ
+    );
+
+    const crownHeight = sp === TreeSpecies.Redwood ? 14 * s : 4.5 * s;
+    spawnLeafBurst(sp, x, y + crownHeight, z, 10, 2.2 * s);
+    useGameStore.getState().incrementFelledCount();
+
+    return { felled: true, hp: 0, maxHp: forest.maxHp[treeIdx], species: sp };
+  }
+
+  // Still standing: trigger crisp hit wobble + small leaf burst
+  worldSim.shakingTrees.set(treeIdx, 0.24);
+  const crownHeight = sp === TreeSpecies.Redwood ? 12 * s : 4.2 * s;
+  spawnLeafBurst(sp, x, y + crownHeight, z, 4, 1.4 * s);
+
+  return { felled: false, hp: nextHp, maxHp: forest.maxHp[treeIdx], species: sp };
 }

@@ -1,0 +1,301 @@
+import * as THREE from 'three';
+import { TreeSpecies } from '../config/constants';
+
+export const MAX_FALLING_TREES = 32;
+export const MAX_GROUND_LOGS = 256;
+export const MAX_LEAF_PARTICLES = 240;
+export const MAX_FLYING_LOGS = 32;
+
+export interface FallingTreeSlot {
+  active: boolean;
+  treeIdx: number;
+  species: TreeSpecies;
+  x: number;
+  y: number;
+  z: number;
+  scale: number;
+  rotY: number;
+  colorTint: number;
+  fallDirX: number;
+  fallDirZ: number;
+  fallYaw: number;
+  fallAngle: number;
+  fallVel: number;
+  bounces: number;
+  groundTimer: number;
+  rollAngle: number;
+  rollVel: number;
+  logsSpawned: boolean;
+}
+
+export interface GroundLogSlot {
+  active: boolean;
+  species: TreeSpecies;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  rotY: number;
+  rollAngle: number;
+  age: number;
+}
+
+export interface LeafParticleSlot {
+  active: boolean;
+  species: TreeSpecies;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  rotX: number;
+  rotY: number;
+  rotZ: number;
+  scale: number;
+  life: number;
+  maxLife: number;
+}
+
+export interface FlyingLogSlot {
+  active: boolean;
+  species: TreeSpecies;
+  startX: number;
+  startY: number;
+  startZ: number;
+  endX: number;
+  endY: number;
+  endZ: number;
+  progress: number;
+  rotY: number;
+}
+
+/**
+ * Pure mutable simulation state read/written inside useFrame loops.
+ * Never stored in React state to guarantee 60-144 FPS with zero GC spikes.
+ */
+export const worldSim = {
+  // Player live spatial state (shared with SceneLighting, FallingAndLogs, SawmillBase)
+  playerPos: new THREE.Vector3(0, 0, 12),
+  playerYaw: Math.PI, // facing sawmill at start
+  playerSpeed: 0,
+  inDropoffZone: false,
+
+  // Trees whose chunk InstancedMesh needs immediate update (felled -> stump)
+  felledQueue: [] as number[],
+
+  // Active hit-shake animations: treeIdx -> remaining seconds
+  shakingTrees: new Map<number, number>(),
+
+  // Fixed object pools
+  fallingTrees: Array.from({ length: MAX_FALLING_TREES }, (): FallingTreeSlot => ({
+    active: false,
+    treeIdx: -1,
+    species: TreeSpecies.Pine,
+    x: 0,
+    y: 0,
+    z: 0,
+    scale: 1,
+    rotY: 0,
+    colorTint: 0.5,
+    fallDirX: 0,
+    fallDirZ: 1,
+    fallYaw: 0,
+    fallAngle: 0,
+    fallVel: 0,
+    bounces: 0,
+    groundTimer: 0,
+    rollAngle: 0,
+    rollVel: 0,
+    logsSpawned: false,
+  })),
+
+  groundLogs: Array.from({ length: MAX_GROUND_LOGS }, (): GroundLogSlot => ({
+    active: false,
+    species: TreeSpecies.Pine,
+    x: 0,
+    y: 0,
+    z: 0,
+    vx: 0,
+    vy: 0,
+    vz: 0,
+    rotY: 0,
+    rollAngle: 0,
+    age: 0,
+  })),
+
+  leafParticles: Array.from({ length: MAX_LEAF_PARTICLES }, (): LeafParticleSlot => ({
+    active: false,
+    species: TreeSpecies.Pine,
+    x: 0,
+    y: 0,
+    z: 0,
+    vx: 0,
+    vy: 0,
+    vz: 0,
+    rotX: 0,
+    rotY: 0,
+    rotZ: 0,
+    scale: 0.25,
+    life: 0,
+    maxLife: 1,
+  })),
+
+  flyingLogs: Array.from({ length: MAX_FLYING_LOGS }, (): FlyingLogSlot => ({
+    active: false,
+    species: TreeSpecies.Pine,
+    startX: 0,
+    startY: 0,
+    startZ: 0,
+    endX: 0,
+    endY: 0,
+    endZ: 0,
+    progress: 0,
+    rotY: 0,
+  })),
+};
+
+export function spawnFallingTree(
+  treeIdx: number,
+  species: TreeSpecies,
+  x: number,
+  y: number,
+  z: number,
+  scale: number,
+  rotY: number,
+  colorTint: number,
+  fallDirX: number,
+  fallDirZ: number
+): void {
+  const len = Math.hypot(fallDirX, fallDirZ) || 1;
+  const nx = fallDirX / len;
+  const nz = fallDirZ / len;
+
+  for (let i = 0; i < MAX_FALLING_TREES; i++) {
+    const slot = worldSim.fallingTrees[i];
+    if (!slot.active) {
+      slot.active = true;
+      slot.treeIdx = treeIdx;
+      slot.species = species;
+      slot.x = x;
+      slot.y = y;
+      slot.z = z;
+      slot.scale = scale;
+      slot.rotY = rotY;
+      slot.colorTint = colorTint;
+      slot.fallDirX = nx;
+      slot.fallDirZ = nz;
+      slot.fallYaw = Math.atan2(nx, nz);
+      slot.fallAngle = 0.04;
+      slot.fallVel = 0.35;
+      slot.bounces = 0;
+      slot.groundTimer = 0;
+      slot.rollAngle = 0;
+      slot.rollVel = (Math.random() - 0.5) * 1.6;
+      slot.logsSpawned = false;
+      return;
+    }
+  }
+}
+
+export function spawnGroundLog(
+  species: TreeSpecies,
+  x: number,
+  y: number,
+  z: number,
+  vx: number,
+  vy: number,
+  vz: number,
+  rotY: number
+): void {
+  let targetSlot: GroundLogSlot | null = null;
+  let oldestAge = -1;
+
+  for (let i = 0; i < MAX_GROUND_LOGS; i++) {
+    const slot = worldSim.groundLogs[i];
+    if (!slot.active) {
+      targetSlot = slot;
+      break;
+    }
+    if (slot.age > oldestAge) {
+      oldestAge = slot.age;
+      targetSlot = slot;
+    }
+  }
+
+  if (!targetSlot) return;
+  targetSlot.active = true;
+  targetSlot.species = species;
+  targetSlot.x = x;
+  targetSlot.y = y;
+  targetSlot.z = z;
+  targetSlot.vx = vx;
+  targetSlot.vy = vy;
+  targetSlot.vz = vz;
+  targetSlot.rotY = rotY;
+  targetSlot.rollAngle = Math.random() * Math.PI * 2;
+  targetSlot.age = 0;
+}
+
+export function spawnLeafBurst(
+  species: TreeSpecies,
+  x: number,
+  y: number,
+  z: number,
+  count: number,
+  spread: number
+): void {
+  let spawned = 0;
+  for (let i = 0; i < MAX_LEAF_PARTICLES && spawned < count; i++) {
+    const p = worldSim.leafParticles[i];
+    if (!p.active) {
+      p.active = true;
+      p.species = species;
+      p.x = x + (Math.random() - 0.5) * spread;
+      p.y = y + Math.random() * spread * 0.6;
+      p.z = z + (Math.random() - 0.5) * spread;
+      const angle = Math.random() * Math.PI * 2;
+      const spd = 1.2 + Math.random() * 3.8;
+      p.vx = Math.cos(angle) * spd;
+      p.vy = 1.5 + Math.random() * 3.5;
+      p.vz = Math.sin(angle) * spd;
+      p.rotX = Math.random() * Math.PI * 2;
+      p.rotY = Math.random() * Math.PI * 2;
+      p.rotZ = Math.random() * Math.PI * 2;
+      p.scale = 0.22 + Math.random() * 0.26;
+      p.life = 0;
+      p.maxLife = 0.85 + Math.random() * 0.75;
+      spawned++;
+    }
+  }
+}
+
+export function spawnFlyingLog(
+  species: TreeSpecies,
+  startX: number,
+  startY: number,
+  startZ: number,
+  endX: number,
+  endY: number,
+  endZ: number,
+  rotY: number
+): void {
+  for (let i = 0; i < MAX_FLYING_LOGS; i++) {
+    const slot = worldSim.flyingLogs[i];
+    if (!slot.active) {
+      slot.active = true;
+      slot.species = species;
+      slot.startX = startX;
+      slot.startY = startY;
+      slot.startZ = startZ;
+      slot.endX = endX;
+      slot.endY = endY;
+      slot.endZ = endZ;
+      slot.progress = 0;
+      slot.rotY = rotY;
+      return;
+    }
+  }
+}

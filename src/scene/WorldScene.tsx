@@ -1,14 +1,14 @@
 import { useRef } from 'react';
 import { Canvas, useFrame } from '@react-three/fiber';
-import { OrbitControls } from '@react-three/drei';
 import { EffectComposer, N8AO } from '@react-three/postprocessing';
 import * as THREE from 'three';
-import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import { useGameStore } from '../store/gameStore';
 import { Terrain } from './Terrain';
 import { ForestRenderer } from './ForestRenderer';
 import { SawmillBase } from './SawmillBase';
 import { SceneLighting } from './SceneLighting';
+import { PlayerCharacter } from './PlayerCharacter';
+import { FallingAndLogs } from './FallingAndLogs';
 
 /**
  * Throttled FPS sampler — accumulates frames in refs and pushes to Zustand
@@ -33,27 +33,16 @@ function FpsSampler() {
 }
 
 function SceneContent() {
-  const controlsRef = useRef<OrbitControlsImpl>(null);
   const aoEnabled = useGameStore((s) => s.graphics.aoEnabled);
 
   return (
     <>
-      <SceneLighting controlsRef={controlsRef} />
+      <SceneLighting />
       <Terrain />
       <ForestRenderer />
       <SawmillBase />
-
-      {/* Provisional orbital camera to explore the 10,000-tree forest (Sprint 1 adds 3rd/1st person) */}
-      <OrbitControls
-        ref={controlsRef}
-        makeDefault
-        target={[0, 2, 0]}
-        enableDamping
-        dampingFactor={0.06}
-        minDistance={8}
-        maxDistance={210}
-        maxPolarAngle={Math.PI * 0.475}
-      />
+      <FallingAndLogs />
+      <PlayerCharacter />
 
       {aoEnabled && (
         <EffectComposer multisampling={4}>
@@ -61,7 +50,7 @@ function SceneContent() {
             halfRes
             aoRadius={1.8}
             distanceFalloff={0.85}
-            intensity={1.65}
+            intensity={1.55}
             quality="medium"
           />
         </EffectComposer>
@@ -83,10 +72,10 @@ export function WorldScene() {
       shadows={shadowQuality !== 'off' ? 'percentage' : false}
       dpr={dpr}
       camera={{
-        position: [26, 18, 30],
-        fov: 50,
-        near: 0.4,
-        far: 900,
+        position: [0, 8, 22],
+        fov: 54,
+        near: 0.25,
+        far: 950,
       }}
       gl={{
         antialias: true,
