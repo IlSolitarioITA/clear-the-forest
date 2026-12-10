@@ -1,0 +1,39 @@
+import { CLEARING_RADIUS } from '../config/constants';
+
+function smoothstep(edge0: number, edge1: number, x: number): number {
+  const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
+  return t * t * (3 - 2 * t);
+}
+
+/**
+ * Returns 0 inside the central sawmill clearing, smoothly ramping to 1 outside.
+ */
+export function getClearingBlend(x: number, z: number): number {
+  const r = Math.hypot(x, z);
+  return smoothstep(CLEARING_RADIUS + 1.0, CLEARING_RADIUS + 20.0, r);
+}
+
+/**
+ * Deterministic gentle rolling terrain heightmap for the 500x500m map.
+ * Flat at y = 0 in the central clearing (r <= 21m), gently rising into
+ * wooded hills toward the outer redwood perimeter.
+ */
+export function getTerrainHeight(x: number, z: number): number {
+  const blend = getClearingBlend(x, z);
+  if (blend <= 0.0001) return 0;
+
+  const r = Math.hypot(x, z);
+
+  // Macro rolling hills
+  const h1 = Math.sin(x * 0.017 + 0.4) * Math.cos(z * 0.015 - 0.3) * 5.2;
+  const h2 = Math.sin((x + z) * 0.011 + 1.1) * 3.1;
+  // Mid-scale forest floor undulation
+  const h3 = Math.cos(x * 0.043 - z * 0.037) * 1.15;
+  const h4 = Math.sin(x * 0.085 + z * 0.072) * 0.35;
+
+  // Subtle amphitheater rise toward the outer edges so distant redwoods tower naturally
+  const rimRise = smoothstep(90, 260, r) * 7.5;
+
+  const rawHeight = h1 + h2 + h3 + h4 + rimRise;
+  return rawHeight * blend;
+}
