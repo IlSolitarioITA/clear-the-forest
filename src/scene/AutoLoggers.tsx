@@ -1,7 +1,7 @@
 import { useLayoutEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
-import { AutoDroneModel } from '../assets/toolAndMachineMeshes';
+import { AutoDroneModel, CollectorDroneModel } from '../assets/toolAndMachineMeshes';
 import { getTreeAssets, LOG_TINTS } from '../assets/treeGeometries';
 import {
   DROPOFF_CENTER_X,
@@ -10,11 +10,11 @@ import {
   TreeSpecies,
   TreeState,
 } from '../config/constants';
-import { MAX_DRONES } from '../config/upgrades';
+import { MAX_COLLECTOR_DRONES, MAX_DRONES } from '../config/upgrades';
 import { audioEngine } from '../engine/audioEngine';
 import { damageTree, getForestData, type ForestData } from '../engine/forestData';
 import { getTerrainHeight } from '../engine/terrainMath';
-import { spawnFlyingLog, worldSim } from '../engine/worldSim';
+import { MAX_GROUND_LOGS, spawnFlyingLog, worldSim } from '../engine/worldSim';
 import { useGameStore } from '../store/gameStore';
 
 type DronePhase = 'seeking' | 'chopping' | 'returning';
@@ -31,8 +31,40 @@ interface DroneAgent {
 }
 
 const DRONE_SPEED = 14.5;
+const COLLECTOR_SPEED = 16.5;
 const DRONE_DAMAGE = 26;
 const DRONE_CHOP_INTERVAL = 0.32;
+
+interface CollectorAgent {
+  phase: 'seeking' | 'returning';
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  targetLogIdx: number;
+  carriedSpecies: TreeSpecies | null;
+}
+
+function pickNearestFreeGroundLog(
+  fromX: number,
+  fromZ: number,
+  claimedLogs: Set<number>
+): number {
+  let bestIdx = -1;
+  let bestDistSq = Infinity;
+  for (let i = 0; i < MAX_GROUND_LOGS; i++) {
+    const log = worldSim.groundLogs[i];
+    if (!log.active || log.age < 0.35 || claimedLogs.has(i)) continue;
+    const dx = log.x - fromX;
+    const dz = log.z - fromZ;
+    const dSq = dx * dx + dz * dz;
+    if (dSq < bestDistSq) {
+      bestDistSq = dSq;
+      bestIdx = i;
+    }
+  }
+  return bestIdx;
+}
 
 const _zeroMatrix = new THREE.Matrix4().makeScale(0, 0, 0);
 const _mat = new THREE.Matrix4();
@@ -76,10 +108,31 @@ export function AutoLoggers() {
   const forest = useMemo(() => getForestData(), []);
   const assets = useMemo(() => getTreeAssets(), []);
   const droneCount = useGameStore((s) => s.droneCount);
+  const collectorDroneCount = useGameStore((s) => s.collectorDroneCount);
 
   const droneRefs = useRef<Array<THREE.Group | null>>(new Array(MAX_DRONES).fill(null));
   const beamRefs = useRef<Array<THREE.Mesh | null>>(new Array(MAX_DRONES).fill(null));
   const carriedLogsMeshRef = useRef<THREE.InstancedMesh>(null);
+
+  const collectorRefs = useRef<Array<THREE.Group | null>>(
+    new Array(MAX_COLLECTOR_DRONES).fill(null)
+  );
+  const collectorCarriedMeshRef = useRef<THREE.InstancedMesh>(null);
+
+  const collectorsRef = useRef<CollectorAgent[]>(
+    Array.from({ length: MAX_COLLECTOR_DRONES }, (_, i) => {
+      const angle = (i / MAX_COLLECTOR_DRONES) * Math.PI * 2 + 0.5;
+      return {
+        phase: 'seeking',
+        x: DROPOFF_CENTER_X + Math.cos(angle) * 4.5,
+        y: 3.8,
+        z: DROPOFF_CENTER_Z + Math.sin(angle) * 4.5,
+        yaw: angle,
+        targetLogIdx: -1,
+        carriedSpecies: null,
+      };
+    })
+  );
 
   const agentsRef = useRef<DroneAgent[]>(
     Array.from({ length: MAX_DRONES }, (_, i) => {
@@ -111,21 +164,34 @@ export function AutoLoggers() {
 
   useLayoutEffect(() => {
     const mesh = carriedLogsMeshRef.current;
-    if (!mesh) return;
-    const c = new THREE.Color(0xffffff);
-    for (let i = 0; i < MAX_DRONES; i++) {
-      mesh.setMatrixAt(i, _zeroMatrix);
-      mesh.setColorAt(i, c);
+    if (mesh) {
+      const c = new THREE.Color(0xffffff);
+      for (let i = 0; i < MAX_DRONES; i++) {
+        mesh.setMatrixAt(i, _zeroMatrix);
+        mesh.setColorAt(i, c);
+      }
+      mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      mesh.frustumCulled = false;
     }
-    mesh.instanceMatrix.needsUpdate = true;
-    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-    mesh.frustumCulled = false;
-  }, [droneCount]);
+    const cMesh = collectorCarriedMeshRef.current;
+    if (cMesh) {
+      const c = new THREE.Color(0xffffff);
+      for (let i = 0; i < MAX_COLLECTOR_DRONES; i++) {
+        cMesh.setMatrixAt(i, _zeroMatrix);
+        cMesh.setColorAt(i, c);
+      }
+      cMesh.instanceMatrix.needsUpdate = true;
+      if (cMesh.instanceColor) cMesh.instanceColor.needsUpdate = true;
+      cMesh.frustumCulled = false;
+    }
+  }, [droneCount, collectorDroneCount]);
 
   useFrame((state, rawDelta) => {
     const storeState = useGameStore.getState();
     const count = storeState.droneCount;
-    if (count <= 0) return;
+    const colCount = storeState.collectorDroneCount;
+    if (count <= 0 && colCount <= 0) return;
     const includeStumps = storeState.gameMode === 'total';
 
     const dt = Math.min(rawDelta, 0.05);
@@ -192,6 +258,7 @@ export function AutoLoggers() {
                 a.phase = 'seeking';
               } else if (res.felled || res.stumpCleared) {
                 audioEngine.playDroneCutPulse();
+                useGameStore.getState().addWoodGenerated(1);
                 a.carriedSpecies = res.species;
                 a.targetTreeIdx = -1;
                 a.phase = 'returning';
@@ -270,9 +337,133 @@ export function AutoLoggers() {
       carriedMesh.instanceMatrix.needsUpdate = true;
       if (carriedMesh.instanceColor) carriedMesh.instanceColor.needsUpdate = true;
     }
+
+    // =========================================================================
+    // 2. LOGISTICS COLLECTOR DRONES (Pick up ground logs -> Deliver & Sell!)
+    // =========================================================================
+    if (colCount > 0) {
+      const cols = collectorsRef.current;
+      const colCarried = collectorCarriedMeshRef.current;
+      const claimedLogs = new Set<number>();
+      for (let i = 0; i < colCount; i++) {
+        if (cols[i].targetLogIdx >= 0) claimedLogs.add(cols[i].targetLogIdx);
+      }
+
+      for (let i = 0; i < colCount; i++) {
+        const c = cols[i];
+        const grp = collectorRefs.current[i];
+
+        if (c.phase === 'seeking') {
+          // Strict anti-bug check: if targeted ground log was picked up by player or another drone, immediately re-target!
+          if (
+            c.targetLogIdx < 0 ||
+            c.targetLogIdx >= MAX_GROUND_LOGS ||
+            !worldSim.groundLogs[c.targetLogIdx].active
+          ) {
+            c.targetLogIdx = pickNearestFreeGroundLog(c.x, c.z, claimedLogs);
+            if (c.targetLogIdx >= 0) claimedLogs.add(c.targetLogIdx);
+          }
+
+          if (c.targetLogIdx >= 0) {
+            const log = worldSim.groundLogs[c.targetLogIdx];
+            const dx = log.x - c.x;
+            const dz = log.z - c.z;
+            const dist = Math.hypot(dx, dz);
+
+            if (dist <= 1.8) {
+              // Re-verify right before latching
+              if (log.active) {
+                log.active = false;
+                c.carriedSpecies = log.species;
+                c.targetLogIdx = -1;
+                c.phase = 'returning';
+                audioEngine.playLogPickup();
+              } else {
+                c.targetLogIdx = -1;
+              }
+            } else {
+              const step = Math.min(dist, COLLECTOR_SPEED * dt);
+              c.x += (dx / dist) * step;
+              c.z += (dz / dist) * step;
+              c.yaw = Math.atan2(dx, dz);
+            }
+          } else {
+            // No free logs on ground: orbit gently near drop-off bay
+            const patrolAng = t * 0.45 + i * ((Math.PI * 2) / Math.max(1, colCount));
+            const px = DROPOFF_CENTER_X + Math.cos(patrolAng) * 5.2;
+            const pz = DROPOFF_CENTER_Z + Math.sin(patrolAng) * 5.2;
+            const dx = px - c.x;
+            const dz = pz - c.z;
+            const dist = Math.hypot(dx, dz);
+            if (dist > 0.2) {
+              const step = Math.min(dist, COLLECTOR_SPEED * 0.55 * dt);
+              c.x += (dx / dist) * step;
+              c.z += (dz / dist) * step;
+              c.yaw = Math.atan2(dx, dz);
+            }
+          }
+        } else if (c.phase === 'returning') {
+          const dx = DROPOFF_CENTER_X - c.x;
+          const dz = DROPOFF_CENTER_Z - c.z;
+          const dist = Math.hypot(dx, dz);
+
+          if (dist <= 1.8) {
+            if (c.carriedSpecies !== null) {
+              spawnFlyingLog(
+                c.carriedSpecies,
+                c.x,
+                c.y - 0.68,
+                c.z,
+                SAWMILL_INTAKE_POS[0],
+                SAWMILL_INTAKE_POS[1],
+                SAWMILL_INTAKE_POS[2],
+                c.yaw
+              );
+              c.carriedSpecies = null;
+            }
+            c.phase = 'seeking';
+          } else {
+            const step = Math.min(dist, COLLECTOR_SPEED * 1.15 * dt);
+            c.x += (dx / dist) * step;
+            c.z += (dz / dist) * step;
+            c.yaw = Math.atan2(dx, dz);
+          }
+        }
+
+        const desiredY = getTerrainHeight(c.x, c.z) + 2.85 + Math.sin(t * 3.8 + i * 2.1) * 0.24;
+        c.y += (desiredY - c.y) * Math.min(1, dt * 6.5);
+
+        if (grp) {
+          grp.position.set(c.x, c.y, c.z);
+          grp.rotation.set(0.12, c.yaw, 0);
+        }
+
+        if (colCarried) {
+          if (c.carriedSpecies !== null) {
+            _pos.set(c.x, c.y - 0.65, c.z);
+            _euler.set(0, c.yaw, 0);
+            _quat.setFromEuler(_euler);
+            _scale.set(0.72, 0.72, 0.72);
+            _mat.compose(_pos, _quat, _scale);
+            colCarried.setMatrixAt(i, _mat);
+            colCarried.setColorAt(i, LOG_TINTS[c.carriedSpecies]);
+          } else {
+            colCarried.setMatrixAt(i, _zeroMatrix);
+          }
+        }
+      }
+
+      if (colCarried) {
+        for (let j = colCount; j < MAX_COLLECTOR_DRONES; j++) {
+          colCarried.setMatrixAt(j, _zeroMatrix);
+        }
+        colCarried.instanceMatrix.needsUpdate = true;
+        if (colCarried.instanceColor) colCarried.instanceColor.needsUpdate = true;
+      }
+    }
   });
 
-  if (droneCount <= 0) return null;
+  if (droneCount <= 0 && collectorDroneCount <= 0) return null;
 
   return (
     <group name="auto-loggers-root">
@@ -302,6 +493,24 @@ export function AutoLoggers() {
       <instancedMesh
         ref={carriedLogsMeshRef}
         args={[assets.logGeometry, assets.stumpAndLogMaterial, MAX_DRONES]}
+        castShadow
+      />
+
+      {/* Logistics Collector Drones (Pick up ground logs -> Deliver & Sell at Drop-Off) */}
+      {Array.from({ length: collectorDroneCount }, (_, i) => (
+        <group
+          key={`col-${i}`}
+          ref={(el) => {
+            collectorRefs.current[i] = el;
+          }}
+        >
+          <CollectorDroneModel scale={0.95} />
+        </group>
+      ))}
+
+      <instancedMesh
+        ref={collectorCarriedMeshRef}
+        args={[assets.logGeometry, assets.stumpAndLogMaterial, MAX_COLLECTOR_DRONES]}
         castShadow
       />
     </group>

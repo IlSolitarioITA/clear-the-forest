@@ -13,6 +13,8 @@ import { ForestHarvester } from './ForestHarvester';
 import { ForestTruck } from './ForestTruck';
 import { AutoLoggers } from './AutoLoggers';
 import { HomeCamera } from './HomeCamera';
+import { MountainRing } from './MountainRing';
+import { MountainCabin } from './MountainCabin';
 
 /**
  * Throttled FPS sampler — accumulates frames in refs and pushes to Zustand
@@ -45,6 +47,8 @@ function SceneContent() {
     <>
       <SceneLighting />
       <Terrain />
+      <MountainRing />
+      <MountainCabin />
       <ForestRenderer />
       <SawmillBase />
       {appScreen === 'home' ? (
@@ -91,7 +95,7 @@ export function WorldScene() {
         position: [0, 8, 22],
         fov: 54,
         near: 0.25,
-        far: 950,
+        far: 1650,
       }}
       gl={{
         antialias: true,

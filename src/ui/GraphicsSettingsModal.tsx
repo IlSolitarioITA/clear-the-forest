@@ -5,15 +5,18 @@ import {
   Home,
   Keyboard,
   Monitor,
+  Mountain,
   RotateCcw,
   Save,
   ShieldCheck,
+  Sparkles,
   Upload,
   Volume2,
   VolumeX,
   X,
 } from 'lucide-react';
 import { type ShadowQuality } from '../config/constants';
+import { isCreativeTestActive } from '../config/devFlags';
 import {
   formatKeyCode,
   KEY_ACTION_LIST,
@@ -52,7 +55,14 @@ export function GraphicsSettingsModal() {
   const importSaveJson = useGameStore((s) => s.importSaveJson);
   const resetGame = useGameStore((s) => s.resetGame);
   const returnToHome = useGameStore((s) => s.returnToHome);
+  const gameMode = useGameStore((s) => s.gameMode);
+  const playerLocation = useGameStore((s) => s.playerLocation);
+  const endingCompleted = useGameStore((s) => s.endingCompleted);
+  const devForceVictoryReady = useGameStore((s) => s.devForceVictoryReady);
+  const teleportToCabin = useGameStore((s) => s.teleportToCabin);
+  const teleportToValley = useGameStore((s) => s.teleportToValley);
   const keybindings = useGameStore((s) => s.keybindings);
+  const isCreative = isCreativeTestActive(gameMode);
   const setKeybinding = useGameStore((s) => s.setKeybinding);
   const resetKeybindings = useGameStore((s) => s.resetKeybindings);
   const fps = useGameStore((s) => s.fps);
@@ -506,6 +516,51 @@ export function GraphicsSettingsModal() {
               )}
             </div>
           </div>
+
+          {/* Post-Ending Quick Travel between Valley & Mountain Cabin */}
+          {endingCompleted && (
+            <div className="rounded-xl border border-amber-400/30 bg-amber-950/30 p-3">
+              <div className="mb-2 text-xs font-bold text-amber-300">
+                Viaggio Rapido — Baita in Montagna
+              </div>
+              <button
+                type="button"
+                onClick={playerLocation === 'cabin' ? teleportToValley : teleportToCabin}
+                className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-lg bg-amber-400 py-2 text-xs font-extrabold text-slate-950 transition hover:bg-amber-300"
+              >
+                <Mountain className="h-4 w-4" />
+                {playerLocation === 'cabin'
+                  ? 'Torna in Vallata (Segheria)'
+                  : 'Sali alla Baita Panoramica'}
+              </button>
+            </div>
+          )}
+
+          {/* TEMPORARY DEV TEST SHORTCUT (ONLY visible when ENABLE_CREATIVE_TEST_MODE & Creative Mode active) */}
+          {isCreative && (
+            <div className="space-y-2 rounded-xl border border-fuchsia-400/40 bg-fuchsia-950/35 p-3.5">
+              <div className="flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-fuchsia-300">
+                <Sparkles className="h-3.5 w-3.5" />
+                [DEV] Testa Finale (Modalità Creativa)
+              </div>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <button
+                  type="button"
+                  onClick={devForceVictoryReady}
+                  className="cursor-pointer rounded-lg bg-fuchsia-500/25 px-3 py-2 text-xs font-bold text-fuchsia-100 ring-1 ring-fuchsia-400/45 transition hover:bg-fuchsia-500/35"
+                >
+                  Parla con Peppino (Finale)
+                </button>
+                <button
+                  type="button"
+                  onClick={teleportToCabin}
+                  className="cursor-pointer rounded-lg bg-amber-400 px-3 py-2 text-xs font-extrabold text-slate-950 transition hover:bg-amber-300"
+                >
+                  Teletrasporta in Baita
+                </button>
+              </div>
+            </div>
+          )}
         </div>
         )}
 

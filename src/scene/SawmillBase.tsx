@@ -67,6 +67,9 @@ export function SawmillBase() {
   const fuelStationUnlocked = useGameStore(
     (s) => s.harvesterLevel > 0 || s.truckLevel > 0 || isCreativeTestActive(s.gameMode)
   );
+  const sawmillStyleLevel = useGameStore((s) => s.sawmillStyleLevel);
+  const fuelStationStyleLevel = useGameStore((s) => s.fuelStationStyleLevel);
+  const isVictoryReady = useGameStore((s) => s.isVictoryReady);
 
   useEffect(() => {
     worldSim.creativeFuelUnlocked = fuelStationUnlocked;
@@ -84,6 +87,7 @@ export function SawmillBase() {
   const npcTorsoRef = useRef<THREE.Group>(null);
   const npcHeadRef = useRef<THREE.Group>(null);
   const npcRightArmRef = useRef<THREE.Group>(null);
+  const npcBeaconRef = useRef<THREE.Group>(null);
   const npcWaveRef = useRef(0);
   const lastNpcNearRef = useRef(false);
 
@@ -239,6 +243,25 @@ export function SawmillBase() {
         metalness: 0.0,
         envMapIntensity: 0.2,
       }),
+      asphaltDark: new THREE.MeshStandardMaterial({
+        color: '#2b313a',
+        roughness: 0.94,
+        metalness: 0.02,
+        envMapIntensity: 0.18,
+      }),
+      officeGlass: new THREE.MeshStandardMaterial({
+        color: '#38bdf8',
+        roughness: 0.18,
+        metalness: 0.42,
+        envMapIntensity: 0.55,
+      }),
+      floodlightGlow: new THREE.MeshStandardMaterial({
+        color: '#fef9c3',
+        emissive: '#fde047',
+        emissiveIntensity: 1.25,
+        roughness: 0.25,
+        metalness: 0.0,
+      }),
       signDark: new THREE.MeshStandardMaterial({
         color: '#1e293b',
         roughness: 0.82,
@@ -333,6 +356,13 @@ export function SawmillBase() {
         if (slot.phase === 'arc') {
           slot.progress += dt * 2.9;
           if (slot.progress >= 1) {
+            const isSawmillBound =
+              Math.hypot(slot.endX - SAWMILL_CONVEYOR_START[0], slot.endZ - SAWMILL_CONVEYOR_START[2]) < 1.2;
+            if (!isSawmillBound) {
+              // Pure visual arc (e.g. loading onto Truck flatbed) -> finish without paying at sawmill
+              slot.active = false;
+              continue;
+            }
             slot.phase = 'conveyor';
             slot.progress = 0;
             slot.startX = SAWMILL_CONVEYOR_START[0];
@@ -368,9 +398,10 @@ export function SawmillBase() {
 
         if (slot.progress >= 1) {
           slot.active = false;
-          // Award $ scaled by current wood value upgrade level
+          // Award $ scaled by current wood value upgrade level + track sold wood for 85% victory goal
           const storeState = useGameStore.getState();
           storeState.addMoney(getEffectiveWoodValue(slot.species, storeState.valueLevel));
+          storeState.addWoodSold(1);
 
           // Increment visual collection bin fill level (if not currently dumping)
           if (binPhaseRef.current === 'filling') {
@@ -620,6 +651,10 @@ export function SawmillBase() {
         npcRightArmRef.current.rotation.x += (-0.22 - npcRightArmRef.current.rotation.x) * Math.min(1, dt * 6);
         npcRightArmRef.current.rotation.z += (0 - npcRightArmRef.current.rotation.z) * Math.min(1, dt * 6);
       }
+    }
+    if (npcBeaconRef.current) {
+      npcBeaconRef.current.position.y = 2.48 + Math.sin(elapsed * 4.5) * 0.14;
+      npcBeaconRef.current.rotation.y = elapsed * 2.2;
     }
   });
 
@@ -886,6 +921,96 @@ export function SawmillBase() {
             </group>
           </group>
         </group>
+
+        {/* === CUMULATIVE AESTHETIC UPGRADES: SEGHERIA CENTRALE (Lv. 1..3) === */}
+        {sawmillStyleLevel >= 1 && (
+          <group name="sawmill-style-lv1">
+            {/* Industrial concrete apron & timber/steel rear safety fencing */}
+            <mesh position={[0, 0.04, 0.3]} receiveShadow material={materials.concrete}>
+              <boxGeometry args={[12.8, 0.08, 9.6]} />
+            </mesh>
+            {[-5.6, -2.8, 0, 2.8, 5.6].map((fx, fi) => (
+              <mesh key={fi} position={[fx, 0.55, -4.35]} castShadow material={materials.darkTimber}>
+                <boxGeometry args={[0.16, 1.05, 0.16]} />
+              </mesh>
+            ))}
+            <mesh position={[0, 0.85, -4.35]} castShadow material={materials.hazardOrange}>
+              <boxGeometry args={[11.4, 0.14, 0.08]} />
+            </mesh>
+            {/* Neat stacked plank rack beside west wall */}
+            <mesh position={[-5.75, 0.35, -0.5]} castShadow material={materials.lightWood}>
+              <boxGeometry args={[1.1, 0.55, 2.6]} />
+            </mesh>
+          </group>
+        )}
+
+        {sawmillStyleLevel >= 2 && (
+          <group name="sawmill-style-lv2">
+            {/* Exposed steel structural trusses & illuminated sign header + work floodlights */}
+            <mesh position={[0, 4.18, 0]} castShadow material={materials.steel}>
+              <boxGeometry args={[10.2, 0.24, 0.24]} />
+            </mesh>
+            <mesh position={[0, 5.05, 3.5]} material={materials.lanternGlow}>
+              <boxGeometry args={[5.1, 0.14, 0.16]} />
+            </mesh>
+            {[-4.2, 4.2].map((lx, li) => (
+              <group key={li} position={[lx, 4.65, 3.65]}>
+                <mesh material={materials.darkSteel}>
+                  <boxGeometry args={[0.48, 0.26, 0.22]} />
+                </mesh>
+                <mesh position={[0, 0, 0.12]} material={materials.floodlightGlow}>
+                  <boxGeometry args={[0.38, 0.18, 0.04]} />
+                </mesh>
+              </group>
+            ))}
+          </group>
+        )}
+
+        {sawmillStyleLevel >= 3 && (
+          <group name="sawmill-style-lv3">
+            {/* Tall Industrial Sawdust Silo & Overhead Cyclone Duct */}
+            <group position={[-6.4, 0, -2.2]}>
+              <mesh position={[0, 3.1, 0]} castShadow receiveShadow material={materials.rollerSteel}>
+                <cylinderGeometry args={[1.35, 1.48, 6.2, 20]} />
+              </mesh>
+              <mesh position={[0, 6.75, 0]} castShadow material={materials.hazardOrange}>
+                <coneGeometry args={[1.42, 1.25, 20]} />
+              </mesh>
+              <mesh position={[1.45, 5.1, 0.2]} rotation={[0, 0, Math.PI / 2]} castShadow material={materials.steel}>
+                <cylinderGeometry args={[0.24, 0.24, 2.6, 12]} />
+              </mesh>
+            </group>
+            {/* Glazed Foreman's Office Annex on rear-east corner */}
+            <group position={[6.1, 0, -3.1]}>
+              <mesh position={[0, 1.55, 0]} castShadow receiveShadow material={materials.darkSteel}>
+                <boxGeometry args={[2.7, 3.1, 3.0]} />
+              </mesh>
+              <mesh position={[0, 3.18, 0]} castShadow material={materials.corrugatedRoof}>
+                <boxGeometry args={[3.0, 0.16, 3.3]} />
+              </mesh>
+              <mesh position={[0, 1.85, 1.52]} material={materials.officeGlass}>
+                <boxGeometry args={[2.0, 1.15, 0.06]} />
+              </mesh>
+              <mesh position={[1.37, 1.85, 0]} material={materials.officeGlass}>
+                <boxGeometry args={[0.06, 1.15, 2.0]} />
+              </mesh>
+            </group>
+            {/* Warm Perimeter Yard Lantern Posts */}
+            {[
+              [-5.8, 3.8],
+              [5.8, 3.8],
+            ].map(([px, pz], pi) => (
+              <group key={pi} position={[px, 0, pz]}>
+                <mesh position={[0, 1.65, 0]} castShadow material={materials.darkSteel}>
+                  <cylinderGeometry args={[0.08, 0.1, 3.3, 10]} />
+                </mesh>
+                <mesh position={[0, 3.35, 0]} material={materials.floodlightGlow}>
+                  <sphereGeometry args={[0.22, 12, 12]} />
+                </mesh>
+              </group>
+            ))}
+          </group>
+        )}
       </group>
 
       {/* ================================================================
@@ -1013,7 +1138,12 @@ export function SawmillBase() {
         rotation={[0, -0.58, 0]}
         onClick={(e) => {
           e.stopPropagation();
-          useGameStore.getState().setUpgradeModalOpen(true);
+          const st = useGameStore.getState();
+          if (st.isVictoryReady) {
+            st.setPeppinoDialogOpen(true);
+          } else {
+            st.setUpgradeModalOpen(true);
+          }
         }}
       >
         <mesh position={[0, 0.14, 0]} castShadow receiveShadow material={materials.plankWood}>
@@ -1114,6 +1244,18 @@ export function SawmillBase() {
               <boxGeometry args={[0.32, 0.035, 0.16]} />
             </mesh>
           </group>
+
+          {/* Golden Floating Exclamation Beacon above Peppino when Victory is Ready! */}
+          {isVictoryReady && (
+            <group ref={npcBeaconRef} position={[0, 2.48, 0]}>
+              <mesh position={[0, 0.14, 0]} material={materials.floodlightGlow}>
+                <boxGeometry args={[0.14, 0.42, 0.14]} />
+              </mesh>
+              <mesh position={[0, -0.18, 0]} material={materials.floodlightGlow}>
+                <boxGeometry args={[0.14, 0.14, 0.14]} />
+              </mesh>
+            </group>
+          )}
         </group>
 
         {[
@@ -1327,6 +1469,100 @@ export function SawmillBase() {
                 <boxGeometry args={[0.32, 0.44, 0.22]} />
               </mesh>
             </group>
+
+            {/* === CUMULATIVE AESTHETIC UPGRADES: STAZIONE CARBURANTE (Lv. 1..3) === */}
+            {fuelStationStyleLevel >= 1 && (
+              <group name="fuel-station-style-lv1">
+                {/* Dark asphalt paving overlay + crisp bumper bollards */}
+                <mesh position={[0.2, 0.125, 0]} receiveShadow material={materials.asphaltDark}>
+                  <boxGeometry args={[6.9, 0.03, 6.0]} />
+                </mesh>
+                {[
+                  [-2.4, -1.65],
+                  [-2.4, 1.65],
+                  [2.9, -2.4],
+                  [2.9, 2.4],
+                ].map(([bx, bz], bi) => (
+                  <mesh key={bi} position={[bx, 0.46, bz]} castShadow material={materials.hazardOrange}>
+                    <cylinderGeometry args={[0.12, 0.14, 0.85, 12]} />
+                  </mesh>
+                ))}
+              </group>
+            )}
+
+            {fuelStationStyleLevel >= 2 && (
+              <group name="fuel-station-style-lv2">
+                {/* Recessed LED Canopy Downlights + High Illuminated Header + Organized Tool Cabinet */}
+                {[
+                  [0.2, -1.1],
+                  [0.2, 1.1],
+                  [1.6, 0],
+                ].map(([lx, lz], li) => (
+                  <mesh key={li} position={[lx, 3.91, lz]} material={materials.floodlightGlow}>
+                    <boxGeometry args={[0.85, 0.04, 0.55]} />
+                  </mesh>
+                ))}
+                <mesh position={[-2.4, 1.1, -2.75]} castShadow material={materials.darkSteel}>
+                  <boxGeometry args={[1.1, 1.9, 0.55]} />
+                </mesh>
+                <mesh position={[-0.2, 4.42, 0]} material={materials.lanternGlow}>
+                  <boxGeometry args={[5.9, 0.14, 5.5]} />
+                </mesh>
+              </group>
+            )}
+
+            {fuelStationStyleLevel >= 3 && (
+              <group name="fuel-station-style-lv3">
+                {/* Secondary Decorative Dispenser Column + Tall Roadside Price Totem */}
+                <group position={[-2.4, 0.12, -1.95]}>
+                  <mesh position={[0, 0.92, 0]} castShadow material={materials.pumpRed}>
+                    <boxGeometry args={[0.64, 1.55, 0.72]} />
+                  </mesh>
+                  <mesh position={[0.34, 1.32, 0]} material={materials.pumpScreen}>
+                    <boxGeometry args={[0.02, 0.32, 0.46]} />
+                  </mesh>
+                </group>
+                {/* Tall Illuminated Fuel Price Totem */}
+                <group position={[3.65, 0, 2.85]}>
+                  <mesh position={[0, 2.6, 0]} castShadow material={materials.darkSteel}>
+                    <boxGeometry args={[1.15, 5.2, 0.34]} />
+                  </mesh>
+                  <mesh position={[0, 4.6, 0.18]} material={materials.hazardOrange}>
+                    <boxGeometry args={[1.02, 0.65, 0.04]} />
+                  </mesh>
+                  <Text
+                    position={[0, 4.6, 0.22]}
+                    fontSize={0.22}
+                    color="#0f172a"
+                    anchorX="center"
+                    anchorY="middle"
+                    fontWeight={800}
+                  >
+                    FUEL VIP
+                  </Text>
+                  <Text
+                    position={[0, 3.65, 0.2]}
+                    fontSize={0.2}
+                    color="#34d399"
+                    anchorX="center"
+                    anchorY="middle"
+                    fontWeight={800}
+                  >
+                    {'DIESEL $1.15'}
+                  </Text>
+                  <Text
+                    position={[0, 3.1, 0.2]}
+                    fontSize={0.2}
+                    color="#fbbf24"
+                    anchorX="center"
+                    anchorY="middle"
+                    fontWeight={800}
+                  >
+                    {'TANICA $85'}
+                  </Text>
+                </group>
+              </group>
+            )}
           </group>
         )}
       </group>

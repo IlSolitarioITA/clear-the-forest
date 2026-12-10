@@ -9,6 +9,7 @@ import {
 } from '../assets/toolAndMachineMeshes';
 import { getTreeAssets, LOG_SCALES, LOG_TINTS } from '../assets/treeGeometries';
 import {
+  CABIN_FLOOR_Y,
   DROPOFF_CENTER_X,
   DROPOFF_CENTER_Z,
   DROPOFF_HALF_D,
@@ -31,7 +32,7 @@ import {
   getTruckSpec,
 } from '../config/upgrades';
 import { audioEngine } from '../engine/audioEngine';
-import { resolvePlayerCollisions } from '../engine/collisionSystem';
+import { resolveCabinCollisions, resolvePlayerCollisions } from '../engine/collisionSystem';
 import {
   damageTree,
   getForestData,
@@ -343,7 +344,10 @@ export function PlayerCharacter() {
       }
 
       if (e.code === 'Escape') {
-        if (state.settingsOpen) {
+        if (state.peppinoDialogOpen) {
+          clearInputs();
+          state.setPeppinoDialogOpen(false);
+        } else if (state.settingsOpen) {
           clearInputs();
           state.setSettingsOpen(false);
         } else if (state.upgradeModalOpen) {
@@ -369,6 +373,7 @@ export function PlayerCharacter() {
         state.settingsOpen ||
         state.upgradeModalOpen ||
         state.legalModalOpen ||
+        state.peppinoDialogOpen ||
         state.inHarvester ||
         state.inTruck
       ) {
@@ -516,7 +521,11 @@ export function PlayerCharacter() {
 
         if (state.nearUpgradeKiosk) {
           clearInputs();
-          state.setUpgradeModalOpen(true);
+          if (state.isVictoryReady) {
+            state.setPeppinoDialogOpen(true);
+          } else {
+            state.setUpgradeModalOpen(true);
+          }
           return;
         }
         tryManualPickup();
@@ -536,6 +545,7 @@ export function PlayerCharacter() {
         state.settingsOpen ||
         state.upgradeModalOpen ||
         state.legalModalOpen ||
+        state.peppinoDialogOpen ||
         state.inHarvester ||
         state.inTruck
       ) {
@@ -586,6 +596,7 @@ export function PlayerCharacter() {
         state.settingsOpen ||
         state.upgradeModalOpen ||
         state.legalModalOpen ||
+        state.peppinoDialogOpen ||
         state.inHarvester ||
         state.inTruck
       ) {
@@ -641,7 +652,11 @@ export function PlayerCharacter() {
     const dt = Math.min(rawDelta, 0.05);
     const store = useGameStore.getState();
     const keys = keysRef.current;
-    const modalOpen = store.settingsOpen || store.upgradeModalOpen || store.legalModalOpen;
+    const modalOpen =
+      store.settingsOpen ||
+      store.upgradeModalOpen ||
+      store.legalModalOpen ||
+      store.peppinoDialogOpen;
 
     // If driving Harvester or Truck, hide on-foot character & let vehicle control camera/movement
     if (store.inHarvester || store.inTruck) {
@@ -708,12 +723,15 @@ export function PlayerCharacter() {
 
     worldSim.playerSpeed = targetSpeed;
 
-    // Resolve all solid collisions (Sawmill walls/pillars/conveyor/bin, Drop-off sign, Log Stack, Kiosk, Trees & Stumps)
-    resolvePlayerCollisions(worldSim.playerPos, 0.42, forest);
-
-    // Trigger ironic meme toast if player hits the outer map boundary (±246m)
-    if (Math.abs(worldSim.playerPos.x) >= 245.5 || Math.abs(worldSim.playerPos.z) >= 245.5) {
-      store.triggerEdgeMeme();
+    // Resolve solid collisions (Mountain Cabin vs Valley structures & trees)
+    const inCabin = store.playerLocation === 'cabin';
+    if (inCabin) {
+      resolveCabinCollisions(worldSim.playerPos, 0.42);
+    } else {
+      resolvePlayerCollisions(worldSim.playerPos, 0.42, forest);
+      if (Math.abs(worldSim.playerPos.x) >= 245.5 || Math.abs(worldSim.playerPos.z) >= 245.5) {
+        store.triggerEdgeMeme();
+      }
     }
 
     // Upgrade Kiosk proximity check (updates Zustand only on boolean flip)
@@ -924,7 +942,9 @@ export function PlayerCharacter() {
     velYRef.current -= GRAVITY * dt;
     worldSim.playerPos.y += velYRef.current * dt;
 
-    const groundY = getTerrainHeight(worldSim.playerPos.x, worldSim.playerPos.z);
+    const groundY = inCabin
+      ? CABIN_FLOOR_Y
+      : getTerrainHeight(worldSim.playerPos.x, worldSim.playerPos.z);
     if (worldSim.playerPos.y <= groundY) {
       worldSim.playerPos.y = groundY;
       if (!wasGrounded && velYRef.current < -3.5) {
@@ -1323,7 +1343,9 @@ export function PlayerCharacter() {
       const camZ = worldSim.playerPos.z + Math.cos(yaw) * horizDist;
       let camY = worldSim.playerPos.y + 1.85 + Math.sin(pitch) * dist;
 
-      const camFloorY = getTerrainHeight(camX, camZ) + 1.25;
+      const camFloorY = inCabin
+        ? CABIN_FLOOR_Y + 0.6
+        : getTerrainHeight(camX, camZ) + 1.25;
       if (camY < camFloorY) camY = camFloorY;
 
       const lerpFactor = Math.min(1, dt * 14);

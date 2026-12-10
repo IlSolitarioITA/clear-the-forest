@@ -1,4 +1,6 @@
 import {
+  CABIN_X,
+  CABIN_Z,
   FUEL_STATION_X,
   FUEL_STATION_Z,
   HALF_WORLD,
@@ -269,5 +271,44 @@ export function resolveVehicleTreeCollisions(
       const trunkR = SPECIES_CONFIG[sp].trunkRadius * forest.scale[idx] * 0.92;
       resolveCircleCylinder(pos, vehicleRadius, forest.posX[idx], forest.posZ[idx], trunkR);
     }
+  }
+}
+
+const CABIN_BOX_COLLIDERS: readonly BoxCollider[] = [
+  // Dividing interior wall between Living Room & Trophy Room (open archway z = -1.6..1.4)
+  { id: 'cabin-div-n', cx: CABIN_X + 4.5, cz: CABIN_Z - 3.55, hx: 0.22, hz: 1.95, rotY: 0 },
+  { id: 'cabin-div-s', cx: CABIN_X + 4.5, cz: CABIN_Z + 2.7, hx: 0.22, hz: 1.3, rotY: 0 },
+  // South panoramic window walls beside the wide open terrace doorway (x = -1.6..1.6)
+  { id: 'cabin-win-w', cx: CABIN_X - 4.55, cz: CABIN_Z + 4.0, hx: 2.95, hz: 0.24, rotY: 0 },
+  { id: 'cabin-win-e', cx: CABIN_X + 6.05, cz: CABIN_Z + 4.0, hx: 4.45, hz: 0.24, rotY: 0 },
+  // Living room solid furniture (Fireplace hearth, Sofa, Coffee Table, Bookshelf)
+  { id: 'cabin-fireplace', cx: CABIN_X - 6.45, cz: CABIN_Z - 0.8, hx: 0.82, hz: 1.32, rotY: 0 },
+  { id: 'cabin-sofa', cx: CABIN_X - 0.6, cz: CABIN_Z - 2.2, hx: 1.32, hz: 0.52, rotY: -0.35 },
+  { id: 'cabin-table', cx: CABIN_X - 2.3, cz: CABIN_Z - 0.6, hx: 0.9, hz: 0.54, rotY: 0 },
+  { id: 'cabin-shelf', cx: CABIN_X - 4.6, cz: CABIN_Z - 4.95, hx: 0.98, hz: 0.28, rotY: 0 },
+  // Terrace wooden lounge bench & panoramic telescope pedestal
+  { id: 'cabin-bench', cx: CABIN_X - 4.8, cz: CABIN_Z + 7.2, hx: 1.12, hz: 0.36, rotY: 0 },
+  { id: 'cabin-telescope', cx: CABIN_X, cz: CABIN_Z + 8.35, hx: 0.35, hz: 0.35, rotY: 0 },
+];
+
+/**
+ * Keeps the player safely inside the Mountain Cabin interior & Panoramic Viewing Terrace
+ * (preventing falling off the summit cliff while leaving the archway & terrace doorway open).
+ */
+export function resolveCabinCollisions(
+  pos: { x: number; z: number },
+  playerRadius: number
+): void {
+  for (let pass = 0; pass < 2; pass++) {
+    for (let i = 0; i < CABIN_BOX_COLLIDERS.length; i++) {
+      resolveCircleBox(pos, playerRadius, CABIN_BOX_COLLIDERS[i]);
+    }
+    // Outer cabin walls (N/W/E) + Terrace safety railings (S/W/E)
+    const minX = pos.z > CABIN_Z + 4.0 ? CABIN_X - 7.55 : CABIN_X - 6.95;
+    const maxX = CABIN_X + 9.9;
+    const minZ = CABIN_Z - 5.0;
+    const maxZ = CABIN_Z + 8.55;
+    pos.x = Math.max(minX, Math.min(maxX, pos.x));
+    pos.z = Math.max(minZ, Math.min(maxZ, pos.z));
   }
 }

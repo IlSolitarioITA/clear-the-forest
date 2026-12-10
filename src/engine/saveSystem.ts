@@ -14,8 +14,11 @@ import {
   getHarvesterSpec,
   getTruckSpec,
   MAX_CARRY_LEVEL,
+  MAX_COLLECTOR_DRONES,
   MAX_DRONES,
+  MAX_FUEL_STATION_STYLE_LEVEL,
   MAX_HARVESTER_LEVEL,
+  MAX_SAWMILL_STYLE_LEVEL,
   MAX_SPEED_LEVEL,
   MAX_TOOL_TIER,
   MAX_TRUCK_LEVEL,
@@ -63,6 +66,12 @@ export interface SavedGamePayload {
   truckLevel: number;
   truckFuel: number;
   droneCount: number;
+  collectorDroneCount: number;
+  sawmillStyleLevel: number;
+  fuelStationStyleLevel: number;
+  totalWoodGenerated: number;
+  totalWoodSold: number;
+  endingCompleted: boolean;
   carriedLogs: TreeSpecies[];
   harvesterCargo: TreeSpecies[];
   truckCargo: TreeSpecies[];
@@ -206,6 +215,17 @@ export function validateAndSanitizeSave(raw: unknown, fallbackSlotId = 0): Saved
   const truckMaxFuel = truckLevel > 0 ? getTruckSpec(truckLevel).maxFuel : 80;
   const truckFuel = sanitizeFloat(obj.truckFuel, 0, truckMaxFuel, truckMaxFuel);
   const droneCount = sanitizeInt(obj.droneCount, 0, MAX_DRONES, 0);
+  const collectorDroneCount = sanitizeInt(obj.collectorDroneCount, 0, MAX_COLLECTOR_DRONES, 0);
+  const sawmillStyleLevel = sanitizeInt(obj.sawmillStyleLevel, 0, MAX_SAWMILL_STYLE_LEVEL, 0);
+  const fuelStationStyleLevel = sanitizeInt(
+    obj.fuelStationStyleLevel,
+    0,
+    MAX_FUEL_STATION_STYLE_LEVEL,
+    0
+  );
+  const totalWoodGenerated = sanitizeInt(obj.totalWoodGenerated, 0, 10_000_000, 0);
+  const totalWoodSold = sanitizeInt(obj.totalWoodSold, 0, 10_000_000, 0);
+  const endingCompleted = typeof obj.endingCompleted === 'boolean' ? obj.endingCompleted : false;
   const money = sanitizeInt(obj.money, 0, 999_999_999, 0);
   const felledBitmask = sanitizeBitmask(obj.felledBitmask);
   const clearedBitmask = sanitizeBitmask(obj.clearedBitmask);
@@ -252,6 +272,12 @@ export function validateAndSanitizeSave(raw: unknown, fallbackSlotId = 0): Saved
     truckLevel,
     truckFuel,
     droneCount,
+    collectorDroneCount,
+    sawmillStyleLevel,
+    fuelStationStyleLevel,
+    totalWoodGenerated,
+    totalWoodSold,
+    endingCompleted,
     carriedLogs: sanitizeLogArray(obj.carriedLogs, shoulderCap),
     harvesterCargo: sanitizeLogArray(obj.harvesterCargo, harvesterCap),
     truckCargo: sanitizeLogArray(obj.truckCargo, truckLevel > 0 ? 180 : 0),
@@ -522,6 +548,12 @@ export function writeSlotToStorage(
     truckLevel: partial.truckLevel,
     truckFuel: partial.truckFuel,
     droneCount: partial.droneCount,
+    collectorDroneCount: partial.collectorDroneCount,
+    sawmillStyleLevel: partial.sawmillStyleLevel,
+    fuelStationStyleLevel: partial.fuelStationStyleLevel,
+    totalWoodGenerated: partial.totalWoodGenerated,
+    totalWoodSold: partial.totalWoodSold,
+    endingCompleted: partial.endingCompleted,
     carriedLogs: partial.carriedLogs,
     harvesterCargo: partial.harvesterCargo,
     truckCargo: partial.truckCargo,

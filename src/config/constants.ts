@@ -42,6 +42,12 @@ export const JERRYCAN_FUEL_AMOUNT = 35; // +35L per portable jerrycan
 export const JERRYCAN_COST = 85; // ~$2.43/L (>2x pump price for field autonomy)
 export const PUMP_COST_PER_LITER = 1.15; // $115 for full 100L harvester tank at station
 
+// Panoramic Summit Mountain Cabin (North peak overlooking the 500x500m valley & Sawmill)
+export const CABIN_X = 0;
+export const CABIN_Y = 96;
+export const CABIN_Z = -305;
+export const CABIN_FLOOR_Y = CABIN_Y + 0.42;
+
 export const FOLIAGE_PBR = {
   roughness: 0.92,
   metalness: 0.0,

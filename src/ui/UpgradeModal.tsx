@@ -20,7 +20,9 @@ import { JERRYCAN_COST, JERRYCAN_FUEL_AMOUNT, MAX_JERRYCANS } from '../config/co
 import { isCreativeTestActive } from '../config/devFlags';
 import {
   CARRY_CAPACITY_LEVELS,
+  COLLECTOR_DRONE_COSTS,
   DRONE_COSTS,
+  FUEL_STATION_STYLE_SPECS,
   getHarvesterSpec,
   getNextUpgradeCost,
   getSpeedMultiplier,
@@ -28,11 +30,15 @@ import {
   getWoodValueMultiplier,
   HARVESTER_SPECS,
   MAX_CARRY_LEVEL,
+  MAX_COLLECTOR_DRONES,
   MAX_DRONES,
+  MAX_FUEL_STATION_STYLE_LEVEL,
   MAX_HARVESTER_LEVEL,
+  MAX_SAWMILL_STYLE_LEVEL,
   MAX_SPEED_LEVEL,
   MAX_TRUCK_LEVEL,
   MAX_VALUE_LEVEL,
+  SAWMILL_STYLE_SPECS,
   TOOL_TIERS,
   TRUCK_SPECS,
   type UpgradeKey,
@@ -46,7 +52,14 @@ function formatIt(n: number): string {
 
 interface CarouselEntry {
   id: ShowroomModelId;
-  kind: 'tool' | 'harvester' | 'truck' | 'drone';
+  kind:
+    | 'tool'
+    | 'harvester'
+    | 'truck'
+    | 'drone'
+    | 'collectorDrone'
+    | 'sawmillStyle'
+    | 'fuelStationStyle';
   tier?: number;
   title: string;
   category: string;
@@ -67,7 +80,7 @@ const CAROUSEL_ENTRIES: readonly CarouselEntry[] = [
     kind: 'truck',
     title: 'Camion Forestale',
     category: 'Trasporto · 3 Tier',
-    description: 'Raccoglie tronchi a terra rispettando il peso per specie e ignora i ceppi.',
+    description: 'Carico manuale con peso per specie e guida fluida sopra i ceppi.',
   },
   {
     id: 'machine-harvester',
@@ -80,8 +93,29 @@ const CAROUSEL_ENTRIES: readonly CarouselEntry[] = [
     id: 'machine-drone',
     kind: 'drone',
     title: 'Drone Taglialegna AI',
-    category: 'Automazione · Max 6',
+    category: 'Automazione Taglio · Max 6',
     description: 'Abbatte gli alberi vivi e consegna i tronchi alla segheria in autonomia.',
+  },
+  {
+    id: 'machine-collector-drone',
+    kind: 'collectorDrone',
+    title: 'Drone Raccoglitore AI',
+    category: 'Logistica Late-Game · Max 6',
+    description: 'Raccoglie automaticamente i tronchi a terra e li vende alla segheria ($ e % vendita).',
+  },
+  {
+    id: 'style-sawmill-1',
+    kind: 'sawmillStyle',
+    title: 'Segheria Centrale (Estetica)',
+    category: 'Stile Cumulativo · 3 Livelli',
+    description: 'Upgrade puramente estetico: trasforma la segheria in un polo industriale completo.',
+  },
+  {
+    id: 'style-fuel-1',
+    kind: 'fuelStationStyle',
+    title: 'Stazione Carburante (Estetica)',
+    category: 'Stile Cumulativo · 3 Livelli',
+    description: 'Upgrade puramente estetico: asfalto, pensilina LED, doppia isola e totem prezzi.',
   },
 ];
 
@@ -100,6 +134,9 @@ export function UpgradeModal() {
   const truckLevel = useGameStore((s) => s.truckLevel);
   const jerrycans = useGameStore((s) => s.jerrycans);
   const droneCount = useGameStore((s) => s.droneCount);
+  const collectorDroneCount = useGameStore((s) => s.collectorDroneCount);
+  const sawmillStyleLevel = useGameStore((s) => s.sawmillStyleLevel);
+  const fuelStationStyleLevel = useGameStore((s) => s.fuelStationStyleLevel);
   const buyUpgrade = useGameStore((s) => s.buyUpgrade);
   const buyJerrycan = useGameStore((s) => s.buyJerrycan);
   const equipToolTier = useGameStore((s) => s.equipToolTier);
@@ -149,6 +186,9 @@ export function UpgradeModal() {
     harvesterLevel,
     truckLevel,
     droneCount,
+    collectorDroneCount,
+    sawmillStyleLevel,
+    fuelStationStyleLevel,
   };
 
   const flashPurchase = (id: string) => {
@@ -184,11 +224,33 @@ export function UpgradeModal() {
       { label: 'Cargo', value: `${spec.cargoCapacity}` },
       { label: 'Potenza', value: `${spec.cutDamage}` },
     ];
-  } else {
+  } else if (entry.kind === 'drone') {
     stats = [
       { label: 'Attivi', value: `${droneCount}/${MAX_DRONES}` },
       { label: 'Guida', value: 'Auto AI' },
-      { label: 'Scarico', value: 'Auto $' },
+      { label: 'Ruolo', value: 'Taglio' },
+    ];
+  } else if (entry.kind === 'collectorDrone') {
+    stats = [
+      { label: 'Attivi', value: `${collectorDroneCount}/${MAX_COLLECTOR_DRONES}` },
+      { label: 'Ruolo', value: 'Raccolta' },
+      { label: 'Vendita', value: 'Auto $' },
+    ];
+  } else if (entry.kind === 'sawmillStyle') {
+    const nextSpec =
+      SAWMILL_STYLE_SPECS[Math.min(MAX_SAWMILL_STYLE_LEVEL - 1, sawmillStyleLevel)];
+    stats = [
+      { label: 'Livello', value: `${sawmillStyleLevel}/${MAX_SAWMILL_STYLE_LEVEL}` },
+      { label: 'Tipo', value: 'Estetico' },
+      { label: 'Layout', value: nextSpec.name.split(' ')[0] },
+    ];
+  } else {
+    const nextSpec =
+      FUEL_STATION_STYLE_SPECS[Math.min(MAX_FUEL_STATION_STYLE_LEVEL - 1, fuelStationStyleLevel)];
+    stats = [
+      { label: 'Livello', value: `${fuelStationStyleLevel}/${MAX_FUEL_STATION_STYLE_LEVEL}` },
+      { label: 'Tipo', value: 'Estetico' },
+      { label: 'Layout', value: nextSpec.name.split(' ')[0] },
     ];
   }
 
@@ -247,14 +309,42 @@ export function UpgradeModal() {
     harvesterLevel < MAX_HARVESTER_LEVEL ? HARVESTER_SPECS[harvesterLevel].cost : null;
   const truckNextCost = truckLevel < MAX_TRUCK_LEVEL ? TRUCK_SPECS[truckLevel].cost : null;
   const droneNextCost = droneCount < MAX_DRONES ? DRONE_COSTS[droneCount] : null;
+  const collectorNextCost =
+    collectorDroneCount < MAX_COLLECTOR_DRONES ? COLLECTOR_DRONE_COSTS[collectorDroneCount] : null;
+  const sawmillStyleNextCost =
+    sawmillStyleLevel < MAX_SAWMILL_STYLE_LEVEL
+      ? SAWMILL_STYLE_SPECS[sawmillStyleLevel].cost
+      : null;
+  const fuelStationUnlocked = isCreative || harvesterLevel > 0 || truckLevel > 0;
+  const fuelStyleNextCost =
+    fuelStationStyleLevel < MAX_FUEL_STATION_STYLE_LEVEL
+      ? FUEL_STATION_STYLE_SPECS[fuelStationStyleLevel].cost
+      : null;
 
   const activeModelId: ShowroomModelId =
     entry.kind === 'truck'
       ? (`machine-truck-${Math.min(3, Math.max(1, truckLevel === 0 ? 1 : truckLevel))}` as ShowroomModelId)
-      : entry.id;
+      : entry.kind === 'sawmillStyle'
+        ? (`style-sawmill-${Math.min(3, Math.max(1, sawmillStyleLevel + 1))}` as ShowroomModelId)
+        : entry.kind === 'fuelStationStyle'
+          ? (`style-fuel-${Math.min(3, Math.max(1, fuelStationStyleLevel + 1))}` as ShowroomModelId)
+          : entry.id;
 
   const displayTitle =
-    entry.kind === 'truck' && truckLevel > 0 ? getTruckSpec(truckLevel).name : entry.title;
+    entry.kind === 'truck' && truckLevel > 0
+      ? getTruckSpec(truckLevel).name
+      : entry.kind === 'sawmillStyle' && sawmillStyleLevel < MAX_SAWMILL_STYLE_LEVEL
+        ? `Segheria Lv.${sawmillStyleLevel + 1}: ${SAWMILL_STYLE_SPECS[sawmillStyleLevel].name}`
+        : entry.kind === 'fuelStationStyle' && fuelStationStyleLevel < MAX_FUEL_STATION_STYLE_LEVEL
+          ? `Pompa Lv.${fuelStationStyleLevel + 1}: ${FUEL_STATION_STYLE_SPECS[fuelStationStyleLevel].name}`
+          : entry.title;
+
+  const displayDesc =
+    entry.kind === 'sawmillStyle' && sawmillStyleLevel < MAX_SAWMILL_STYLE_LEVEL
+      ? SAWMILL_STYLE_SPECS[sawmillStyleLevel].shortDesc
+      : entry.kind === 'fuelStationStyle' && fuelStationStyleLevel < MAX_FUEL_STATION_STYLE_LEVEL
+        ? FUEL_STATION_STYLE_SPECS[fuelStationStyleLevel].shortDesc
+        : entry.description;
 
   return (
     <div
@@ -366,7 +456,7 @@ export function UpgradeModal() {
               </div>
 
               <h3 className="text-2xl font-extrabold tracking-tight text-white">{displayTitle}</h3>
-              <p className="mt-1.5 text-xs leading-relaxed text-slate-300">{entry.description}</p>
+              <p className="mt-1.5 text-xs leading-relaxed text-slate-300">{displayDesc}</p>
 
               {/* 3 Clean Hairline-Separated Metrics (no nested dark boxes) */}
               <div className="mt-5 grid grid-cols-3 divide-x divide-white/10 border-y border-white/10 py-3">
@@ -498,6 +588,80 @@ export function UpgradeModal() {
                   >
                     <span>Schiera Drone #{droneCount + 1}</span>
                     <span className="font-mono text-sm">${formatIt(droneNextCost)}</span>
+                  </button>
+                )
+              ) : entry.kind === 'collectorDrone' ? (
+                collectorNextCost === null ? (
+                  <div className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-500/15 py-3 text-xs font-bold text-emerald-300">
+                    <Check className="h-4 w-4" />
+                    Flotta Raccoglitori Completa ({MAX_COLLECTOR_DRONES}/{MAX_COLLECTOR_DRONES})
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={!isCreative && money < collectorNextCost}
+                    onClick={() => handleBuy('collectorDrone', entry.id)}
+                    className={`flex w-full items-center justify-between rounded-xl px-4 py-3 text-xs font-extrabold transition ${
+                      isCreative || money >= collectorNextCost
+                        ? 'cursor-pointer bg-cyan-400 text-slate-950 hover:bg-cyan-300 active:scale-[0.98]'
+                        : 'cursor-not-allowed bg-white/6 text-slate-500'
+                    }`}
+                  >
+                    <span>Schiera Drone Raccoglitore #{collectorDroneCount + 1}</span>
+                    <span className="font-mono text-sm">
+                      {isCreative ? 'GRATIS' : `$${formatIt(collectorNextCost)}`}
+                    </span>
+                  </button>
+                )
+              ) : entry.kind === 'sawmillStyle' ? (
+                sawmillStyleNextCost === null ? (
+                  <div className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-500/15 py-3 text-xs font-bold text-emerald-300">
+                    <Check className="h-4 w-4" />
+                    Segheria Estetica al Massimo (Lv.{MAX_SAWMILL_STYLE_LEVEL})
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={!isCreative && money < sawmillStyleNextCost}
+                    onClick={() => handleBuy('sawmillStyle', entry.id)}
+                    className={`flex w-full items-center justify-between rounded-xl px-4 py-3 text-xs font-extrabold transition ${
+                      isCreative || money >= sawmillStyleNextCost
+                        ? 'cursor-pointer bg-amber-400 text-slate-950 hover:bg-amber-300 active:scale-[0.98]'
+                        : 'cursor-not-allowed bg-white/6 text-slate-500'
+                    }`}
+                  >
+                    <span>Potenzia Estetica Segheria (Lv.{sawmillStyleLevel + 1})</span>
+                    <span className="font-mono text-sm">
+                      {isCreative ? 'GRATIS' : `$${formatIt(sawmillStyleNextCost)}`}
+                    </span>
+                  </button>
+                )
+              ) : entry.kind === 'fuelStationStyle' ? (
+                !fuelStationUnlocked ? (
+                  <div className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-white/5 py-3 text-xs font-semibold text-slate-400">
+                    <Lock className="h-3.5 w-3.5" />
+                    Richiede Stazione Carburante Operativa
+                  </div>
+                ) : fuelStyleNextCost === null ? (
+                  <div className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-500/15 py-3 text-xs font-bold text-emerald-300">
+                    <Check className="h-4 w-4" />
+                    Stazione Carburante al Massimo (Lv.{MAX_FUEL_STATION_STYLE_LEVEL})
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={!isCreative && money < fuelStyleNextCost}
+                    onClick={() => handleBuy('fuelStationStyle', entry.id)}
+                    className={`flex w-full items-center justify-between rounded-xl px-4 py-3 text-xs font-extrabold transition ${
+                      isCreative || money >= fuelStyleNextCost
+                        ? 'cursor-pointer bg-amber-400 text-slate-950 hover:bg-amber-300 active:scale-[0.98]'
+                        : 'cursor-not-allowed bg-white/6 text-slate-500'
+                    }`}
+                  >
+                    <span>Potenzia Estetica Pompa (Lv.{fuelStationStyleLevel + 1})</span>
+                    <span className="font-mono text-sm">
+                      {isCreative ? 'GRATIS' : `$${formatIt(fuelStyleNextCost)}`}
+                    </span>
                   </button>
                 )
               ) : isEquipped ? (

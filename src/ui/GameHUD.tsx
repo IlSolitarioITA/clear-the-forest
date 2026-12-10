@@ -8,7 +8,9 @@ import {
   Flame,
   Fuel,
   Gauge,
+  Home,
   MessageSquareQuote,
+  Mountain,
   Settings,
   Sparkles,
   Trees,
@@ -90,6 +92,14 @@ export function GameHUD() {
   const buyJerrycan = useGameStore((s) => s.buyJerrycan);
   const useJerrycan = useGameStore((s) => s.useJerrycan);
   const droneCount = useGameStore((s) => s.droneCount);
+  const collectorDroneCount = useGameStore((s) => s.collectorDroneCount);
+  const totalWoodGenerated = useGameStore((s) => s.totalWoodGenerated);
+  const totalWoodSold = useGameStore((s) => s.totalWoodSold);
+  const isVictoryReady = useGameStore((s) => s.isVictoryReady);
+  const playerLocation = useGameStore((s) => s.playerLocation);
+  const peppinoDialogOpen = useGameStore((s) => s.peppinoDialogOpen);
+  const teleportToValley = useGameStore((s) => s.teleportToValley);
+  const returnToHome = useGameStore((s) => s.returnToHome);
   const felledCount = useGameStore((s) => s.felledCount);
   const stumpsClearedCount = useGameStore((s) => s.stumpsClearedCount);
   const totalTrees = useGameStore((s) => s.totalTrees);
@@ -172,6 +182,9 @@ export function GameHUD() {
   const totalGoal = isTotalMode ? totalTrees * 2 : totalTrees;
   const totalCompleted = isTotalMode ? felledCount + stumpsClearedCount : felledCount;
   const percent = totalGoal > 0 ? (totalCompleted / totalGoal) * 100 : 0;
+  const woodSoldPct =
+    totalWoodGenerated > 0 ? Math.min(100, (totalWoodSold / totalWoodGenerated) * 100) : 0;
+  const woodSoldGoalMet = woodSoldPct >= 85;
   const harvesterCap = harvesterLevel > 0 ? getHarvesterSpec(harvesterLevel).cargoCapacity : 45;
   const truckMaxW = truckLevel > 0 ? getTruckSpec(truckLevel).maxWeight : 40;
   const truckMaxFuel = truckLevel > 0 ? getTruckSpec(truckLevel).maxFuel : 80;
@@ -300,11 +313,12 @@ export function GameHUD() {
               )}
             </button>
 
-            {droneCount > 0 && (
+            {(droneCount > 0 || collectorDroneCount > 0) && (
               <div className="hidden items-center gap-1.5 rounded-xl border border-sky-400/30 bg-slate-950/75 px-3 py-2 text-xs font-semibold text-sky-200 shadow-lg backdrop-blur-md lg:flex">
                 <Bot className="h-4 w-4 text-sky-400" />
                 <span className="font-mono">
                   {droneCount}/{MAX_DRONES}
+                  {collectorDroneCount > 0 ? ` • R:${collectorDroneCount}` : ''}
                 </span>
               </div>
             )}
@@ -332,6 +346,33 @@ export function GameHUD() {
                 className="h-full rounded-full bg-gradient-to-r from-emerald-500 via-lime-400 to-amber-400 transition-[width] duration-300"
                 style={{ width: `${Math.min(100, Math.max(0, percent))}%` }}
               />
+            </div>
+
+            <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px]">
+              <div className="flex items-center gap-2">
+                <span className="font-semibold text-slate-300">Legna Venduta:</span>
+                <span
+                  className={`font-mono font-bold ${
+                    woodSoldGoalMet ? 'text-emerald-400' : 'text-amber-300'
+                  }`}
+                >
+                  {woodSoldPct.toFixed(1)}% / 85%
+                </span>
+                {woodSoldGoalMet && (
+                  <span className="rounded-md bg-emerald-500/20 px-1.5 py-0.5 font-mono text-[10px] font-bold text-emerald-300 ring-1 ring-emerald-400/40">
+                    ✓ SOGLIA 85%
+                  </span>
+                )}
+              </div>
+              {isVictoryReady ? (
+                <span className="rounded-md bg-amber-400/20 px-2 py-0.5 font-mono text-[10px] font-extrabold text-amber-300 ring-1 ring-amber-400/50">
+                  ★ OBIETTIVO COMPLETATO
+                </span>
+              ) : (
+                <span className="font-mono text-slate-400">
+                  {formatItalianInt(totalWoodSold)} / {formatItalianInt(totalWoodGenerated)} tronchi
+                </span>
+              )}
             </div>
           </div>
 
@@ -386,9 +427,40 @@ export function GameHUD() {
           <div className="flex max-w-lg items-center gap-2.5 rounded-2xl border border-emerald-400/45 bg-slate-950/90 px-4 py-2 text-xs font-medium text-slate-100 shadow-2xl backdrop-blur-md sm:text-sm">
             <MessageSquareQuote className="h-4 w-4 shrink-0 text-emerald-400" />
             <div>
-              <span className="mr-1.5 font-bold text-emerald-300">Beppe (Chiosco):</span>
+              <span className="mr-1.5 font-bold text-emerald-300">Peppino (Chiosco):</span>
               <span className="italic">&ldquo;{npcToast}&rdquo;</span>
             </div>
+          </div>
+        )}
+
+        {/* Victory Ready Banner: Talk to Peppino at the Kiosk! */}
+        {isVictoryReady && playerLocation === 'valley' && !peppinoDialogOpen && (
+          <div className="flex items-center gap-2.5 rounded-2xl border border-amber-400/70 bg-gradient-to-r from-amber-950/90 via-emerald-950/90 to-amber-950/90 px-5 py-2 text-xs font-extrabold text-amber-200 shadow-2xl backdrop-blur-md sm:text-sm">
+            <Sparkles className="h-4 w-4 shrink-0 animate-pulse text-amber-400" />
+            <span>Ce l&apos;hai fatta! Vai a parlare con Peppino al chiosco.</span>
+          </div>
+        )}
+
+        {/* Mountain Cabin Post-Ending Exploration Bar */}
+        {playerLocation === 'cabin' && (
+          <div className="pointer-events-auto flex flex-wrap items-center gap-2.5 rounded-2xl border border-amber-400/45 bg-slate-950/85 px-4 py-2 text-xs font-semibold text-amber-100 shadow-2xl backdrop-blur-md">
+            <Mountain className="h-4 w-4 text-amber-400" />
+            <span>Baita Panoramica in Vetta — Esplora la Sala dei Trofei e la Terrazza</span>
+            <button
+              type="button"
+              onClick={teleportToValley}
+              className="ml-1 cursor-pointer rounded-lg bg-emerald-500 px-3 py-1 text-[11px] font-extrabold text-slate-950 transition hover:bg-emerald-400"
+            >
+              Torna in Vallata
+            </button>
+            <button
+              type="button"
+              onClick={returnToHome}
+              className="flex cursor-pointer items-center gap-1 rounded-lg bg-slate-800 px-2.5 py-1 text-[11px] font-bold text-slate-200 transition hover:bg-slate-700"
+            >
+              <Home className="h-3.5 w-3.5 text-emerald-400" />
+              Home
+            </button>
           </div>
         )}
 
@@ -513,8 +585,19 @@ export function GameHUD() {
           <div className="flex items-center gap-2 rounded-xl border border-emerald-400/50 bg-emerald-950/85 px-4 py-1.5 text-xs font-semibold text-emerald-200 shadow-lg backdrop-blur-md">
             <Sparkles className="h-3.5 w-3.5 text-emerald-400" />
             <span>
-              Chiosco Upgrade — Premi <span className="font-mono font-bold text-white">{kInt}</span>{' '}
-              o <span className="font-mono font-bold text-white">{kUpg}</span> per potenziare
+              {isVictoryReady ? (
+                <>
+                  Peppino ti aspetta! Premi{' '}
+                  <span className="font-mono font-bold text-amber-300">{kInt}</span> per parlare con
+                  Peppino • <span className="font-mono font-bold text-white">{kUpg}</span> Upgrade
+                </>
+              ) : (
+                <>
+                  Chiosco Upgrade — Premi{' '}
+                  <span className="font-mono font-bold text-white">{kInt}</span> o{' '}
+                  <span className="font-mono font-bold text-white">{kUpg}</span> per potenziare
+                </>
+              )}
             </span>
           </div>
         )}

@@ -66,7 +66,12 @@ export function SceneLighting() {
     light.target.updateMatrixWorld();
 
     if (fogRef.current) {
-      fogRef.current.density = 0.78 / Math.max(150, useGameStore.getState().graphics.fogDistance);
+      const st = useGameStore.getState();
+      // Lighter crystal-clear haze when overlooking the entire valley from the summit cabin
+      fogRef.current.density =
+        st.playerLocation === 'cabin'
+          ? 0.22 / Math.max(460, st.graphics.fogDistance)
+          : 0.78 / Math.max(150, st.graphics.fogDistance);
     }
 
     if (!light.target.parent) {

@@ -1,6 +1,16 @@
 import { SPECIES_CONFIG, TreeSpecies } from './constants';
 
-export type UpgradeKey = 'carry' | 'tool' | 'speed' | 'value' | 'harvester' | 'truck' | 'drone';
+export type UpgradeKey =
+  | 'carry'
+  | 'tool'
+  | 'speed'
+  | 'value'
+  | 'harvester'
+  | 'truck'
+  | 'drone'
+  | 'collectorDrone'
+  | 'sawmillStyle'
+  | 'fuelStationStyle';
 
 export const CARRY_CAPACITY_LEVELS = [4, 7, 11, 16, 22, 30, 40] as const;
 export const CARRY_UPGRADE_COSTS = [75, 220, 580, 1450, 3400, 7800] as const;
@@ -188,6 +198,60 @@ export function computeLogsWeight(logs: readonly TreeSpecies[]): number {
 export const DRONE_COSTS = [4500, 10500, 22000, 44000, 82000, 145000] as const;
 export const MAX_DRONES = DRONE_COSTS.length;
 
+export const COLLECTOR_DRONE_COSTS = [9500, 21000, 42000, 78000, 135000, 220000] as const;
+export const MAX_COLLECTOR_DRONES = COLLECTOR_DRONE_COSTS.length;
+
+export interface AestheticLevelSpec {
+  level: number;
+  name: string;
+  shortDesc: string;
+  cost: number;
+}
+
+export const SAWMILL_STYLE_SPECS: readonly AestheticLevelSpec[] = [
+  {
+    level: 1,
+    name: 'Piazzale Industriale',
+    shortDesc: 'Pavimentazione curata, recinzioni in legno/metallo e scaffalature ordinate.',
+    cost: 12000,
+  },
+  {
+    level: 2,
+    name: 'Capannone Potenziato',
+    shortDesc: 'Travi a vista, insegna illuminata, fari da lavoro e rulli perimetrali.',
+    cost: 36000,
+  },
+  {
+    level: 3,
+    name: 'Polo Industriale VIP',
+    shortDesc: 'Silo segatura con condotto, ufficio vetrato annesso e luci calde perimetrali.',
+    cost: 95000,
+  },
+] as const;
+export const MAX_SAWMILL_STYLE_LEVEL = SAWMILL_STYLE_SPECS.length;
+
+export const FUEL_STATION_STYLE_SPECS: readonly AestheticLevelSpec[] = [
+  {
+    level: 1,
+    name: 'Piazzola Asfaltata',
+    shortDesc: 'Asfalto scuro con segnaletica a terra nitida, paracolpi e colonnina rifinita.',
+    cost: 10000,
+  },
+  {
+    level: 2,
+    name: 'Pensilina Illuminata',
+    shortDesc: 'Pensilina completa con faretti LED, insegna luminosa alta e area taniche.',
+    cost: 28000,
+  },
+  {
+    level: 3,
+    name: 'Stazione Premium',
+    shortDesc: 'Seconda colonnina decorativa, totem prezzi carburante e illuminazione completa.',
+    cost: 75000,
+  },
+] as const;
+export const MAX_FUEL_STATION_STYLE_LEVEL = FUEL_STATION_STYLE_SPECS.length;
+
 export const SPEED_UPGRADE_COSTS = [90, 260, 680, 1650, 3900, 8800] as const;
 export const MAX_SPEED_LEVEL = SPEED_UPGRADE_COSTS.length;
 export const SPEED_BONUS_PER_LEVEL = 0.1;
@@ -255,6 +319,9 @@ export function getNextUpgradeCost(
     harvesterLevel: number;
     truckLevel: number;
     droneCount: number;
+    collectorDroneCount?: number;
+    sawmillStyleLevel?: number;
+    fuelStationStyleLevel?: number;
   }
 ): number | null {
   switch (key) {
@@ -274,5 +341,17 @@ export function getNextUpgradeCost(
       return levels.truckLevel < MAX_TRUCK_LEVEL ? TRUCK_SPECS[levels.truckLevel].cost : null;
     case 'drone':
       return levels.droneCount < MAX_DRONES ? DRONE_COSTS[levels.droneCount] : null;
+    case 'collectorDrone': {
+      const c = levels.collectorDroneCount ?? 0;
+      return c < MAX_COLLECTOR_DRONES ? COLLECTOR_DRONE_COSTS[c] : null;
+    }
+    case 'sawmillStyle': {
+      const lv = levels.sawmillStyleLevel ?? 0;
+      return lv < MAX_SAWMILL_STYLE_LEVEL ? SAWMILL_STYLE_SPECS[lv].cost : null;
+    }
+    case 'fuelStationStyle': {
+      const lv = levels.fuelStationStyleLevel ?? 0;
+      return lv < MAX_FUEL_STATION_STYLE_LEVEL ? FUEL_STATION_STYLE_SPECS[lv].cost : null;
+    }
   }
 }

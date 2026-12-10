@@ -299,10 +299,12 @@ export function ForestHarvester() {
             const res = damageTree(forest, idx, tickDamage, sinY, cosY);
             if (res && res.felled) {
               const cargoLogs = res.species === TreeSpecies.Redwood ? 3 : 2;
+              useGameStore.getState().addWoodGenerated(cargoLogs);
               for (let k = 0; k < cargoLogs; k++) {
                 useGameStore.getState().pushHarvesterLog(res.species);
               }
             } else if (res && res.stumpCleared) {
+              useGameStore.getState().addWoodGenerated(1);
               useGameStore.getState().pushHarvesterLog(res.species);
             }
           }

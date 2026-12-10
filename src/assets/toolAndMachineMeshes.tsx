@@ -638,6 +638,238 @@ export function AutoDroneModel({ scale = 1 }: { scale?: number }) {
   );
 }
 
+/**
+ * Autonomous Logistics Collector Drone Model (distinct cyan/amber cargo chassis + lower articulated grapple claw).
+ */
+export function CollectorDroneModel({ scale = 1 }: { scale?: number }) {
+  const m = useToolMachineMaterials();
+
+  return (
+    <group scale={scale}>
+      {/* Wide Logistics Fuselage */}
+      <mesh castShadow material={m.cabGlass}>
+        <boxGeometry args={[0.84, 0.34, 0.92]} />
+      </mesh>
+      <mesh position={[0, 0.2, 0]} material={m.chrome}>
+        <boxGeometry args={[0.64, 0.09, 0.72]} />
+      </mesh>
+      {/* Twin amber safety beacons */}
+      <mesh position={[-0.24, 0.27, 0.24]} material={m.beaconAmber}>
+        <cylinderGeometry args={[0.06, 0.07, 0.09, 10]} />
+      </mesh>
+      <mesh position={[0.24, 0.27, 0.24]} material={m.beaconAmber}>
+        <cylinderGeometry args={[0.06, 0.07, 0.09, 10]} />
+      </mesh>
+
+      {/* 4 Heavy-Lift Rotor Arms + Ducted Shrouds */}
+      {[
+        [-0.64, 0.64],
+        [0.64, 0.64],
+        [-0.64, -0.64],
+        [0.64, -0.64],
+      ].map(([ax, az], i) => (
+        <group key={i}>
+          <mesh
+            position={[ax * 0.55, 0.05, az * 0.55]}
+            rotation={[0, ax * az > 0 ? Math.PI / 4 : -Math.PI / 4, 0]}
+            material={m.darkSteel}
+          >
+            <boxGeometry args={[0.11, 0.08, 1.0]} />
+          </mesh>
+          <mesh position={[ax, 0.14, az]} material={m.harvesterYellow}>
+            <cylinderGeometry args={[0.35, 0.35, 0.07, 16]} />
+          </mesh>
+          <mesh position={[ax, 0.18, az]} material={m.chrome}>
+            <cylinderGeometry args={[0.28, 0.28, 0.02, 12]} />
+          </mesh>
+        </group>
+      ))}
+
+      {/* Under-mounted Winch Mast & Twin Log Grapple Claws */}
+      <mesh position={[0, -0.26, 0]} material={m.forgedIron}>
+        <cylinderGeometry args={[0.14, 0.14, 0.24, 10]} />
+      </mesh>
+      <mesh position={[-0.22, -0.44, 0]} rotation={[0, 0, 0.38]} material={m.harvesterYellow}>
+        <boxGeometry args={[0.08, 0.36, 0.32]} />
+      </mesh>
+      <mesh position={[0.22, -0.44, 0]} rotation={[0, 0, -0.38]} material={m.harvesterYellow}>
+        <boxGeometry args={[0.08, 0.36, 0.32]} />
+      </mesh>
+    </group>
+  );
+}
+
+/**
+ * Miniature Rotatable 3D Preview of Cumulative Sawmill Aesthetic Upgrades (Lv 1..3) for Showroom.
+ */
+export function SawmillStylePreviewModel({ level }: { level: 1 | 2 | 3 }) {
+  const m = useToolMachineMaterials();
+
+  return (
+    <group position={[0, -0.62, 0]} scale={0.42}>
+      {/* Base Concrete Pad & Shed */}
+      <mesh position={[0, 0.08, 0]} receiveShadow material={m.forgedIron}>
+        <boxGeometry args={[4.6, 0.16, 3.6]} />
+      </mesh>
+      <mesh position={[0, 1.05, -1.1]} castShadow material={m.woodHickory}>
+        <boxGeometry args={[3.4, 1.8, 0.18]} />
+      </mesh>
+      <mesh position={[-1.65, 1.05, 0]} castShadow material={m.woodHickory}>
+        <boxGeometry args={[0.18, 1.8, 2.3]} />
+      </mesh>
+      <mesh position={[0, 2.15, -0.55]} rotation={[0.32, 0, 0]} castShadow material={m.darkSteel}>
+        <boxGeometry args={[3.9, 0.14, 1.65]} />
+      </mesh>
+      <mesh position={[0, 2.15, 0.55]} rotation={[-0.32, 0, 0]} castShadow material={m.darkSteel}>
+        <boxGeometry args={[3.9, 0.14, 1.65]} />
+      </mesh>
+
+      {/* Lv 1+: Industrial Apron, Safety Fencing & Neat Timber Racks */}
+      {level >= 1 && (
+        <group>
+          <mesh position={[0, 0.04, 0]} material={m.steel}>
+            <boxGeometry args={[5.4, 0.08, 4.4]} />
+          </mesh>
+          <mesh position={[-2.5, 0.42, 0]} material={m.harvesterYellow}>
+            <boxGeometry args={[0.1, 0.65, 3.8]} />
+          </mesh>
+          <mesh position={[2.1, 0.42, 1.3]} material={m.woodDarkAsh}>
+            <boxGeometry args={[1.2, 0.55, 0.7]} />
+          </mesh>
+        </group>
+      )}
+
+      {/* Lv 2+: Exposed Steel Trusses, Illuminated Sign Header & Work Floodlights */}
+      {level >= 2 && (
+        <group>
+          <mesh position={[0, 1.92, 1.2]} material={m.chrome}>
+            <boxGeometry args={[3.8, 0.16, 0.16]} />
+          </mesh>
+          <mesh position={[0, 2.48, 1.25]} material={m.turboEmissive}>
+            <boxGeometry args={[2.4, 0.32, 0.12]} />
+          </mesh>
+          <mesh position={[-1.85, 2.25, 1.35]} material={m.workLight}>
+            <boxGeometry args={[0.32, 0.18, 0.16]} />
+          </mesh>
+          <mesh position={[1.85, 2.25, 1.35]} material={m.workLight}>
+            <boxGeometry args={[0.32, 0.18, 0.16]} />
+          </mesh>
+        </group>
+      )}
+
+      {/* Lv 3+: Tall Sawdust Silo, Glazed Foreman Office Annex & Warm Perimeter Lanterns */}
+      {level >= 3 && (
+        <group>
+          <mesh position={[-2.55, 1.85, -1.2]} castShadow material={m.steel}>
+            <cylinderGeometry args={[0.62, 0.68, 3.4, 18]} />
+          </mesh>
+          <mesh position={[-2.55, 3.85, -1.2]} material={m.sawOrange}>
+            <coneGeometry args={[0.66, 0.7, 18]} />
+          </mesh>
+          <mesh position={[2.45, 0.95, -0.5]} castShadow material={m.forgedIron}>
+            <boxGeometry args={[1.35, 1.65, 1.85]} />
+          </mesh>
+          <mesh position={[2.45, 1.15, 0.45]} material={m.cabGlass}>
+            <boxGeometry args={[1.05, 0.75, 0.06]} />
+          </mesh>
+          <mesh position={[2.6, 0.8, 1.9]} material={m.workLight}>
+            <sphereGeometry args={[0.16, 10, 10]} />
+          </mesh>
+          <mesh position={[-2.6, 0.8, 1.9]} material={m.workLight}>
+            <sphereGeometry args={[0.16, 10, 10]} />
+          </mesh>
+        </group>
+      )}
+    </group>
+  );
+}
+
+/**
+ * Miniature Rotatable 3D Preview of Cumulative Fuel Station Aesthetic Upgrades (Lv 1..3) for Showroom.
+ */
+export function FuelStationStylePreviewModel({ level }: { level: 1 | 2 | 3 }) {
+  const m = useToolMachineMaterials();
+
+  return (
+    <group position={[0, -0.62, 0]} scale={0.46}>
+      {/* Base Pad + Primary Dispenser */}
+      <mesh position={[0, 0.06, 0]} material={level >= 1 ? m.rubberGrip : m.forgedIron}>
+        <boxGeometry args={[4.4, 0.12, 3.6]} />
+      </mesh>
+      <mesh position={[-1.1, 0.95, 0]} castShadow material={m.sawCrimson}>
+        <boxGeometry args={[0.62, 1.55, 0.75]} />
+      </mesh>
+      <mesh position={[-0.78, 1.28, 0]} material={m.turboEmissive}>
+        <boxGeometry args={[0.04, 0.34, 0.48]} />
+      </mesh>
+
+      {/* Lv 1+: Crisp Ground Stripes & Bumper Bollards */}
+      {level >= 1 && (
+        <group>
+          <mesh position={[0.4, 0.13, -1.45]} material={m.harvesterYellow}>
+            <boxGeometry args={[3.0, 0.03, 0.14]} />
+          </mesh>
+          <mesh position={[0.4, 0.13, 1.45]} material={m.harvesterYellow}>
+            <boxGeometry args={[3.0, 0.03, 0.14]} />
+          </mesh>
+          <mesh position={[-1.1, 0.42, 0.85]} material={m.sawOrange}>
+            <cylinderGeometry args={[0.1, 0.1, 0.7, 12]} />
+          </mesh>
+          <mesh position={[-1.1, 0.42, -0.85]} material={m.sawOrange}>
+            <cylinderGeometry args={[0.1, 0.1, 0.7, 12]} />
+          </mesh>
+        </group>
+      )}
+
+      {/* Lv 2+: Full Illuminated Canopy with Downlights & High Illuminated Fascia */}
+      {level >= 2 && (
+        <group>
+          <mesh position={[-1.4, 1.45, -1.3]} material={m.darkSteel}>
+            <boxGeometry args={[0.2, 2.8, 0.2]} />
+          </mesh>
+          <mesh position={[-1.4, 1.45, 1.3]} material={m.darkSteel}>
+            <boxGeometry args={[0.2, 2.8, 0.2]} />
+          </mesh>
+          <mesh position={[0.1, 2.85, 0]} castShadow material={m.darkSteel}>
+            <boxGeometry args={[4.2, 0.24, 3.4]} />
+          </mesh>
+          <mesh position={[2.22, 2.85, 0]} material={m.sawOrange}>
+            <boxGeometry args={[0.08, 0.34, 3.44]} />
+          </mesh>
+          <mesh position={[0.2, 2.71, -0.7]} material={m.workLight}>
+            <boxGeometry args={[0.6, 0.04, 0.4]} />
+          </mesh>
+          <mesh position={[0.2, 2.71, 0.7]} material={m.workLight}>
+            <boxGeometry args={[0.6, 0.04, 0.4]} />
+          </mesh>
+        </group>
+      )}
+
+      {/* Lv 3+: Secondary Decorative Pump Island & Tall Price Totem Sign */}
+      {level >= 3 && (
+        <group>
+          <mesh position={[1.35, 0.95, 0]} castShadow material={m.sawCrimson}>
+            <boxGeometry args={[0.58, 1.5, 0.7]} />
+          </mesh>
+          <mesh position={[1.05, 1.26, 0]} material={m.turboEmissive}>
+            <boxGeometry args={[0.04, 0.32, 0.44]} />
+          </mesh>
+          {/* Tall Roadside Price Totem */}
+          <mesh position={[2.35, 1.75, 1.75]} castShadow material={m.darkSteel}>
+            <boxGeometry args={[0.52, 3.4, 0.24]} />
+          </mesh>
+          <mesh position={[2.35, 2.6, 1.88]} material={m.turboEmissive}>
+            <boxGeometry args={[0.42, 0.42, 0.03]} />
+          </mesh>
+          <mesh position={[2.35, 1.95, 1.88]} material={m.workLight}>
+            <boxGeometry args={[0.42, 0.32, 0.03]} />
+          </mesh>
+        </group>
+      )}
+    </group>
+  );
+}
+
 export interface TruckVisualProps {
   tier: 1 | 2 | 3;
   scale?: number;

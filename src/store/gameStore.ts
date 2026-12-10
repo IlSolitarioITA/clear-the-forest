@@ -1,5 +1,8 @@
 import { create } from 'zustand';
 import {
+  CABIN_FLOOR_Y,
+  CABIN_X,
+  CABIN_Z,
   HARVESTER_MAX_FUEL,
   JERRYCAN_COST,
   JERRYCAN_FUEL_AMOUNT,
@@ -50,6 +53,7 @@ import { worldSim } from '../engine/worldSim';
 
 export type GraphicsSettings = SavedGraphics;
 export type AppScreen = 'home' | 'playing';
+export type PlayerLocation = 'valley' | 'cabin';
 export type HotbarSlot = 1 | 2;
 export type PumpNozzleState = 'holstered' | 'held' | 'inserted_truck' | 'inserted_harvester';
 
@@ -143,6 +147,16 @@ interface GameState {
   inTruck: boolean;
   nearTruck: boolean;
   droneCount: number;
+  collectorDroneCount: number;
+  sawmillStyleLevel: number;
+  fuelStationStyleLevel: number;
+  totalWoodGenerated: number;
+  totalWoodSold: number;
+  isVictoryReady: boolean;
+  endingCompleted: boolean;
+  playerLocation: PlayerLocation;
+  peppinoDialogOpen: boolean;
+  teleportFading: boolean;
   felledCount: number;
   stumpsClearedCount: number;
   totalTrees: number;
@@ -182,6 +196,10 @@ interface GameState {
   setSettingsOpen: (open: boolean) => void;
   setUpgradeModalOpen: (open: boolean) => void;
   setLegalModalOpen: (open: boolean) => void;
+  setPeppinoDialogOpen: (open: boolean) => void;
+  teleportToCabin: () => void;
+  teleportToValley: () => void;
+  devForceVictoryReady: () => void;
   setNearUpgradeKiosk: (near: boolean) => void;
   setNearHarvester: (near: boolean) => void;
   setInHarvester: (driving: boolean) => void;
@@ -212,6 +230,8 @@ interface GameState {
   toggleAudioMuted: () => void;
   dismissStorageWarning: () => void;
   addMoney: (amount: number) => void;
+  addWoodGenerated: (count: number) => void;
+  addWoodSold: (count: number) => void;
   incrementFelledCount: () => void;
   incrementStumpsClearedCount: () => void;
   pushCarriedLog: (species: TreeSpecies) => boolean;
@@ -285,6 +305,23 @@ function scheduleActionSave(saveFn: () => boolean) {
   }
 }
 
+function computeVictoryReady(
+  gameMode: GameMode,
+  felledCount: number,
+  stumpsClearedCount: number,
+  totalTrees: number,
+  totalWoodGenerated: number,
+  totalWoodSold: number
+): boolean {
+  const treesDone =
+    gameMode === 'total'
+      ? felledCount >= totalTrees && stumpsClearedCount >= totalTrees
+      : felledCount >= totalTrees;
+  if (!treesDone) return false;
+  if (totalWoodGenerated <= 0) return false;
+  return totalWoodSold / totalWoodGenerated >= 0.85;
+}
+
 function extractSaveFields(s: GameState) {
   return {
     slotName: s.slotName,
@@ -305,6 +342,12 @@ function extractSaveFields(s: GameState) {
     truckLevel: s.truckLevel,
     truckFuel: s.truckFuel,
     droneCount: s.droneCount,
+    collectorDroneCount: s.collectorDroneCount,
+    sawmillStyleLevel: s.sawmillStyleLevel,
+    fuelStationStyleLevel: s.fuelStationStyleLevel,
+    totalWoodGenerated: s.totalWoodGenerated,
+    totalWoodSold: s.totalWoodSold,
+    endingCompleted: s.endingCompleted,
     carriedLogs: s.carriedLogs,
     harvesterCargo: s.harvesterCargo,
     truckCargo: s.truckCargo,
@@ -359,6 +402,25 @@ export const useGameStore = create<GameState>((set, get) => ({
   inTruck: false,
   nearTruck: false,
   droneCount: bootSavedData ? bootSavedData.droneCount : 0,
+  collectorDroneCount: bootSavedData ? bootSavedData.collectorDroneCount : 0,
+  sawmillStyleLevel: bootSavedData ? bootSavedData.sawmillStyleLevel : 0,
+  fuelStationStyleLevel: bootSavedData ? bootSavedData.fuelStationStyleLevel : 0,
+  totalWoodGenerated: bootSavedData ? bootSavedData.totalWoodGenerated : 0,
+  totalWoodSold: bootSavedData ? bootSavedData.totalWoodSold : 0,
+  isVictoryReady: bootSavedData
+    ? computeVictoryReady(
+        bootSavedData.gameMode,
+        bootForestCounts.felledCount,
+        bootForestCounts.stumpsClearedCount,
+        TOTAL_TREES,
+        bootSavedData.totalWoodGenerated,
+        bootSavedData.totalWoodSold
+      )
+    : false,
+  endingCompleted: bootSavedData ? bootSavedData.endingCompleted : false,
+  playerLocation: 'valley',
+  peppinoDialogOpen: false,
+  teleportFading: false,
   felledCount: bootForestCounts.felledCount,
   stumpsClearedCount: bootForestCounts.stumpsClearedCount,
   totalTrees: TOTAL_TREES,
@@ -438,6 +500,23 @@ export const useGameStore = create<GameState>((set, get) => ({
       inTruck: false,
       nearTruck: false,
       droneCount: data.droneCount,
+      collectorDroneCount: data.collectorDroneCount,
+      sawmillStyleLevel: data.sawmillStyleLevel,
+      fuelStationStyleLevel: data.fuelStationStyleLevel,
+      totalWoodGenerated: data.totalWoodGenerated,
+      totalWoodSold: data.totalWoodSold,
+      isVictoryReady: computeVictoryReady(
+        data.gameMode,
+        felled,
+        stumps,
+        TOTAL_TREES,
+        data.totalWoodGenerated,
+        data.totalWoodSold
+      ),
+      endingCompleted: data.endingCompleted,
+      playerLocation: 'valley',
+      peppinoDialogOpen: false,
+      teleportFading: false,
       felledCount: felled,
       stumpsClearedCount: stumps,
       audioVolume: data.audioVolume,
@@ -501,6 +580,16 @@ export const useGameStore = create<GameState>((set, get) => ({
       inTruck: false,
       nearTruck: false,
       droneCount: 0,
+      collectorDroneCount: 0,
+      sawmillStyleLevel: 0,
+      fuelStationStyleLevel: 0,
+      totalWoodGenerated: 0,
+      totalWoodSold: 0,
+      isVictoryReady: false,
+      endingCompleted: false,
+      playerLocation: 'valley',
+      peppinoDialogOpen: false,
+      teleportFading: false,
       felledCount: 0,
       stumpsClearedCount: 0,
       lastSavedAt: Date.now(),
@@ -547,6 +636,9 @@ export const useGameStore = create<GameState>((set, get) => ({
       appScreen: 'home',
       inHarvester: false,
       inTruck: false,
+      playerLocation: 'valley',
+      peppinoDialogOpen: false,
+      teleportFading: false,
       pumpNozzleState: 'holstered',
       fuelInteractionPrompt: null,
       settingsOpen: false,
@@ -591,7 +683,77 @@ export const useGameStore = create<GameState>((set, get) => ({
     }
     set({
       legalModalOpen: open,
-      ...(open ? { settingsOpen: false, upgradeModalOpen: false } : {}),
+      ...(open ? { settingsOpen: false, upgradeModalOpen: false, peppinoDialogOpen: false } : {}),
+    });
+  },
+  setPeppinoDialogOpen: (open) => {
+    if (open && document.pointerLockElement) {
+      document.exitPointerLock?.();
+    }
+    set({
+      peppinoDialogOpen: open,
+      ...(open ? { settingsOpen: false, upgradeModalOpen: false, legalModalOpen: false } : {}),
+    });
+  },
+  teleportToCabin: () => {
+    if (document.pointerLockElement) {
+      document.exitPointerLock?.();
+    }
+    audioEngine.updateHarvesterEngine(false, 0, false);
+    audioEngine.updateChainsawAudio(false, false, false, false, 1);
+    audioEngine.updateFuelPourAudio(false, 'pump');
+    set({
+      teleportFading: true,
+      peppinoDialogOpen: false,
+      settingsOpen: false,
+      upgradeModalOpen: false,
+      legalModalOpen: false,
+      inHarvester: false,
+      inTruck: false,
+      pumpNozzleState: 'holstered',
+      targetTree: null,
+      fuelInteractionPrompt: null,
+    });
+    window.setTimeout(() => {
+      worldSim.playerPos.set(CABIN_X - 1.2, CABIN_FLOOR_Y, CABIN_Z + 0.5);
+      worldSim.playerYaw = 0; // Facing +Z (straight out the panoramic windows & terrace over the valley!)
+      set({
+        playerLocation: 'cabin',
+        endingCompleted: true,
+      });
+      get().saveGame();
+      window.setTimeout(() => {
+        set({ teleportFading: false });
+      }, 320);
+    }, 360);
+  },
+  teleportToValley: () => {
+    if (document.pointerLockElement) {
+      document.exitPointerLock?.();
+    }
+    set({
+      teleportFading: true,
+      settingsOpen: false,
+      upgradeModalOpen: false,
+      legalModalOpen: false,
+      peppinoDialogOpen: false,
+    });
+    window.setTimeout(() => {
+      worldSim.playerPos.set(0, 0, 12);
+      worldSim.playerYaw = Math.PI;
+      set({ playerLocation: 'valley' });
+      window.setTimeout(() => {
+        set({ teleportFading: false });
+      }, 320);
+    }, 360);
+  },
+  devForceVictoryReady: () => {
+    const s = get();
+    if (!isCreativeTestActive(s.gameMode)) return;
+    audioEngine.playUpgradeChime();
+    set({
+      isVictoryReady: true,
+      settingsOpen: false,
     });
   },
   setNearUpgradeKiosk: (nearUpgradeKiosk) => set({ nearUpgradeKiosk }),
@@ -871,16 +1033,75 @@ export const useGameStore = create<GameState>((set, get) => ({
     }));
     scheduleActionSave(() => get().saveGame());
   },
+  addWoodGenerated: (count) => {
+    if (!Number.isFinite(count) || count <= 0) return;
+    set((state) => {
+      const nextGen = state.totalWoodGenerated + Math.floor(count);
+      return {
+        totalWoodGenerated: nextGen,
+        isVictoryReady: computeVictoryReady(
+          state.gameMode,
+          state.felledCount,
+          state.stumpsClearedCount,
+          state.totalTrees,
+          nextGen,
+          state.totalWoodSold
+        ),
+      };
+    });
+  },
+  addWoodSold: (count) => {
+    if (!Number.isFinite(count) || count <= 0) return;
+    set((state) => {
+      const nextSold = state.totalWoodSold + Math.floor(count);
+      const nextGen = Math.max(state.totalWoodGenerated, nextSold);
+      return {
+        totalWoodGenerated: nextGen,
+        totalWoodSold: nextSold,
+        isVictoryReady: computeVictoryReady(
+          state.gameMode,
+          state.felledCount,
+          state.stumpsClearedCount,
+          state.totalTrees,
+          nextGen,
+          nextSold
+        ),
+      };
+    });
+    scheduleActionSave(() => get().saveGame());
+  },
   incrementFelledCount: () => {
-    set((state) => ({
-      felledCount: Math.min(state.totalTrees, state.felledCount + 1),
-    }));
+    set((state) => {
+      const nextFelled = Math.min(state.totalTrees, state.felledCount + 1);
+      return {
+        felledCount: nextFelled,
+        isVictoryReady: computeVictoryReady(
+          state.gameMode,
+          nextFelled,
+          state.stumpsClearedCount,
+          state.totalTrees,
+          state.totalWoodGenerated,
+          state.totalWoodSold
+        ),
+      };
+    });
     scheduleActionSave(() => get().saveGame());
   },
   incrementStumpsClearedCount: () => {
-    set((state) => ({
-      stumpsClearedCount: Math.min(state.totalTrees, state.stumpsClearedCount + 1),
-    }));
+    set((state) => {
+      const nextStumps = Math.min(state.totalTrees, state.stumpsClearedCount + 1);
+      return {
+        stumpsClearedCount: nextStumps,
+        isVictoryReady: computeVictoryReady(
+          state.gameMode,
+          state.felledCount,
+          nextStumps,
+          state.totalTrees,
+          state.totalWoodGenerated,
+          state.totalWoodSold
+        ),
+      };
+    });
     scheduleActionSave(() => get().saveGame());
   },
   pushCarriedLog: (species) => {
@@ -1014,8 +1235,14 @@ export const useGameStore = create<GameState>((set, get) => ({
       harvesterLevel: s.harvesterLevel,
       truckLevel: s.truckLevel,
       droneCount: s.droneCount,
+      collectorDroneCount: s.collectorDroneCount,
+      sawmillStyleLevel: s.sawmillStyleLevel,
+      fuelStationStyleLevel: s.fuelStationStyleLevel,
     });
     if (rawCost === null) return false;
+    if (key === 'fuelStationStyle' && !(creative || s.harvesterLevel > 0 || s.truckLevel > 0)) {
+      return false;
+    }
     const cost = creative ? 0 : rawCost;
     if (!creative && s.money < cost) return false;
 
@@ -1061,6 +1288,21 @@ export const useGameStore = create<GameState>((set, get) => ({
       set({
         money: s.money - cost,
         droneCount: s.droneCount + 1,
+      });
+    } else if (key === 'collectorDrone') {
+      set({
+        money: s.money - cost,
+        collectorDroneCount: s.collectorDroneCount + 1,
+      });
+    } else if (key === 'sawmillStyle') {
+      set({
+        money: s.money - cost,
+        sawmillStyleLevel: s.sawmillStyleLevel + 1,
+      });
+    } else if (key === 'fuelStationStyle') {
+      set({
+        money: s.money - cost,
+        fuelStationStyleLevel: s.fuelStationStyleLevel + 1,
       });
     }
 

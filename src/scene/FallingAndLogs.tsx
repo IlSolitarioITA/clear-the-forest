@@ -159,6 +159,7 @@ export function FallingAndLogs() {
           const spacing = (sp === TreeSpecies.Redwood ? 3.1 : 1.75) * slot.scale;
           const perpX = -slot.fallDirZ;
           const perpZ = slot.fallDirX;
+          useGameStore.getState().addWoodGenerated(logCount);
 
           for (let k = 0; k < logCount; k++) {
             const dist = 1.6 + k * spacing;

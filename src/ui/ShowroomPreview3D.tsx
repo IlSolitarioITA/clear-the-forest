@@ -5,7 +5,10 @@ import {
   AutoDroneModel,
   AxeModel,
   ChainsawModel,
+  CollectorDroneModel,
+  FuelStationStylePreviewModel,
   HarvesterModel,
+  SawmillStylePreviewModel,
   TruckModel,
 } from '../assets/toolAndMachineMeshes';
 
@@ -19,7 +22,14 @@ export type ShowroomModelId =
   | 'machine-truck-1'
   | 'machine-truck-2'
   | 'machine-truck-3'
-  | 'machine-drone';
+  | 'machine-drone'
+  | 'machine-collector-drone'
+  | 'style-sawmill-1'
+  | 'style-sawmill-2'
+  | 'style-sawmill-3'
+  | 'style-fuel-1'
+  | 'style-fuel-2'
+  | 'style-fuel-3';
 
 interface ShowroomPreview3DProps {
   modelId: ShowroomModelId;
@@ -140,6 +150,17 @@ function ShowroomModel({ modelId, yawRef, pitchRef, isDraggingRef }: TurntablePr
             <AutoDroneModel />
           </group>
         )}
+        {modelId === 'machine-collector-drone' && (
+          <group position={[0, 0.05, 0]} scale={1.25}>
+            <CollectorDroneModel />
+          </group>
+        )}
+        {modelId === 'style-sawmill-1' && <SawmillStylePreviewModel level={1} />}
+        {modelId === 'style-sawmill-2' && <SawmillStylePreviewModel level={2} />}
+        {modelId === 'style-sawmill-3' && <SawmillStylePreviewModel level={3} />}
+        {modelId === 'style-fuel-1' && <FuelStationStylePreviewModel level={1} />}
+        {modelId === 'style-fuel-2' && <FuelStationStylePreviewModel level={2} />}
+        {modelId === 'style-fuel-3' && <FuelStationStylePreviewModel level={3} />}
       </group>
     </group>
   );
