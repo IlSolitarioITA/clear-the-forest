@@ -22,6 +22,12 @@ class AudioEngine {
   private sawFilter: BiquadFilterNode | null = null;
   private sawGain: GainNode | null = null;
 
+  // Continuous liquid fuel pouring / pump flow
+  private fuelNoiseFilter: BiquadFilterNode | null = null;
+  private fuelNoiseGain: GainNode | null = null;
+  private pumpHumOsc: OscillatorNode | null = null;
+  private pumpHumGain: GainNode | null = null;
+
   private noiseBuffer: AudioBuffer | null = null;
   private volume = 0.65;
   private muted = false;
@@ -144,6 +150,41 @@ class AudioEngine {
       this.sawOsc = sawOsc;
       this.sawFilter = sawFilter;
       this.sawGain = sawGain;
+
+      // 4. Continuous fuel pour / station pump flow
+      const fuelSrc = ctx.createBufferSource();
+      fuelSrc.buffer = buf;
+      fuelSrc.loop = true;
+
+      const fuelFilter = ctx.createBiquadFilter();
+      fuelFilter.type = 'bandpass';
+      fuelFilter.frequency.value = 680;
+      fuelFilter.Q.value = 2.6;
+
+      const fuelGain = ctx.createGain();
+      fuelGain.gain.value = 0.0001;
+
+      fuelSrc.connect(fuelFilter);
+      fuelFilter.connect(fuelGain);
+      fuelGain.connect(master);
+      fuelSrc.start();
+
+      this.fuelNoiseFilter = fuelFilter;
+      this.fuelNoiseGain = fuelGain;
+
+      const pumpOsc = ctx.createOscillator();
+      pumpOsc.type = 'triangle';
+      pumpOsc.frequency.value = 92;
+
+      const pumpGain = ctx.createGain();
+      pumpGain.gain.value = 0.0001;
+
+      pumpOsc.connect(pumpGain);
+      pumpGain.connect(master);
+      pumpOsc.start();
+
+      this.pumpHumOsc = pumpOsc;
+      this.pumpHumGain = pumpGain;
 
       this.unlocked = true;
     } catch {
@@ -505,6 +546,49 @@ class AudioEngine {
     gain.connect(this.masterGain);
     osc.start(now);
     osc.stop(now + 0.38);
+  }
+
+  public updateFuelPourAudio(active: boolean, mode: 'jerrycan' | 'pump', elapsedTime = 0): void {
+    if (!this.ctx || !this.fuelNoiseGain || !this.fuelNoiseFilter) return;
+    const now = this.ctx.currentTime;
+    if (!active || this.muted) {
+      this.fuelNoiseGain.gain.setTargetAtTime(0.0001, now, 0.06);
+      if (this.pumpHumGain) this.pumpHumGain.gain.setTargetAtTime(0.0001, now, 0.06);
+      return;
+    }
+
+    if (mode === 'jerrycan') {
+      // Gentle rhythmic glugging filter sweep
+      const glug = 520 + Math.sin(elapsedTime * 16) * 180 + Math.cos(elapsedTime * 9) * 75;
+      this.fuelNoiseFilter.frequency.setTargetAtTime(glug, now, 0.04);
+      this.fuelNoiseGain.gain.setTargetAtTime(0.16, now, 0.05);
+      if (this.pumpHumGain) this.pumpHumGain.gain.setTargetAtTime(0.0001, now, 0.06);
+    } else {
+      // Pressurized dispenser flow + low electric pump hum
+      const rush = 840 + Math.sin(elapsedTime * 11) * 90;
+      this.fuelNoiseFilter.frequency.setTargetAtTime(rush, now, 0.05);
+      this.fuelNoiseGain.gain.setTargetAtTime(0.14, now, 0.05);
+      if (this.pumpHumGain && this.pumpHumOsc) {
+        this.pumpHumOsc.frequency.setTargetAtTime(98 + Math.sin(elapsedTime * 5) * 3, now, 0.05);
+        this.pumpHumGain.gain.setTargetAtTime(0.045, now, 0.05);
+      }
+    }
+  }
+
+  public playNozzleClick(): void {
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'square';
+    osc.frequency.setValueAtTime(640, now);
+    osc.frequency.exponentialRampToValueAtTime(210, now + 0.045);
+    gain.gain.setValueAtTime(0.14, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.055);
+    osc.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.06);
   }
 }
 

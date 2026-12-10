@@ -17,7 +17,7 @@ const MAP_GRID = 50; // 50x50 cells (10m x 10m each) for instant forest-clearing
 export function Minimap() {
   const expanded = useGameStore((s) => s.minimapExpanded);
   const toggleExpanded = useGameStore((s) => s.toggleMinimapExpanded);
-  const harvesterUnlocked = useGameStore((s) => s.harvesterLevel > 0);
+  const fuelStationUnlocked = useGameStore((s) => s.harvesterLevel > 0 || s.truckLevel > 0);
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
   const pxSize = expanded ? 264 : 144;
@@ -101,7 +101,7 @@ export function Minimap() {
       // 4. Fuel Station
       const fx = toMapX(FUEL_STATION_X);
       const fy = toMapY(FUEL_STATION_Z);
-      ctx.fillStyle = harvesterUnlocked ? '#ef4444' : '#94a3b8';
+      ctx.fillStyle = fuelStationUnlocked ? '#ef4444' : '#94a3b8';
       ctx.beginPath();
       ctx.arc(fx, fy, 3, 0, Math.PI * 2);
       ctx.fill();
@@ -170,7 +170,7 @@ export function Minimap() {
     draw();
     const id = window.setInterval(draw, 120);
     return () => window.clearInterval(id);
-  }, [expanded, harvesterUnlocked]);
+  }, [expanded, fuelStationUnlocked]);
 
   return (
     <div className="pointer-events-auto relative overflow-hidden rounded-xl border border-white/20 bg-slate-950/85 shadow-2xl backdrop-blur-md">

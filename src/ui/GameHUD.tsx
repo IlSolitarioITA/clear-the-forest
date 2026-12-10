@@ -23,6 +23,7 @@ import {
 import {
   HARVESTER_MAX_FUEL,
   JERRYCAN_COST,
+  JERRYCAN_FUEL_AMOUNT,
   MAX_JERRYCANS,
   SPECIES_CONFIG,
 } from '../config/constants';
@@ -71,10 +72,19 @@ export function GameHUD() {
   const harvesterLevel = useGameStore((s) => s.harvesterLevel);
   const harvesterFuel = useGameStore((s) => s.harvesterFuel);
   const jerrycans = useGameStore((s) => s.jerrycans);
+  const jerrycanFuel = useGameStore((s) => s.jerrycanFuel);
+  const activeHotbarSlot = useGameStore((s) => s.activeHotbarSlot);
+  const setActiveHotbarSlot = useGameStore((s) => s.setActiveHotbarSlot);
+  const pumpNozzleState = useGameStore((s) => s.pumpNozzleState);
+  const pumpSessionLiters = useGameStore((s) => s.pumpSessionLiters);
+  const pumpSessionCost = useGameStore((s) => s.pumpSessionCost);
+  const fuelInteractionPrompt = useGameStore((s) => s.fuelInteractionPrompt);
+  const fuelNotice = useGameStore((s) => s.fuelNotice);
   const harvesterCargoCount = useGameStore((s) => s.harvesterCargo.length);
   const inHarvester = useGameStore((s) => s.inHarvester);
   const nearHarvester = useGameStore((s) => s.nearHarvester);
   const truckLevel = useGameStore((s) => s.truckLevel);
+  const truckFuel = useGameStore((s) => s.truckFuel);
   const truckCargo = useGameStore((s) => s.truckCargo);
   const inTruck = useGameStore((s) => s.inTruck);
   const nearTruck = useGameStore((s) => s.nearTruck);
@@ -105,6 +115,7 @@ export function GameHUD() {
   const [earnToast, setEarnToast] = useState<number | null>(null);
   const [savedToast, setSavedToast] = useState(false);
   const [memeToast, setMemeToast] = useState<string | null>(null);
+  const [fuelToast, setFuelToast] = useState<string | null>(null);
 
   useEffect(() => {
     if (!edgeMeme) return;
@@ -112,6 +123,13 @@ export function GameHUD() {
     const t = window.setTimeout(() => setMemeToast(null), 3800);
     return () => window.clearTimeout(t);
   }, [edgeMeme]);
+
+  useEffect(() => {
+    if (!fuelNotice) return;
+    setFuelToast(fuelNotice.text);
+    const t = window.setTimeout(() => setFuelToast(null), 3200);
+    return () => window.clearTimeout(t);
+  }, [fuelNotice]);
 
   // Auto-save every 20 seconds + immediate save on tab hide / page reload (F5)
   useEffect(() => {
@@ -161,14 +179,26 @@ export function GameHUD() {
   const percent = totalGoal > 0 ? (totalCompleted / totalGoal) * 100 : 0;
   const harvesterCap = harvesterLevel > 0 ? getHarvesterSpec(harvesterLevel).cargoCapacity : 45;
   const truckMaxW = truckLevel > 0 ? getTruckSpec(truckLevel).maxWeight : 40;
+  const truckMaxFuel = truckLevel > 0 ? getTruckSpec(truckLevel).maxFuel : 80;
+  const truckFuelPct = Math.round((truckFuel / truckMaxFuel) * 100);
   const truckCurW = computeLogsWeight(truckCargo);
   const inVehicle = inHarvester || inTruck;
   const activeCount = inHarvester ? harvesterCargoCount : inTruck ? truckCurW : carriedCount;
   const activeCap = inHarvester ? harvesterCap : inTruck ? truckMaxW : shoulderCapacity;
   const isFull = activeCount >= activeCap;
 
-  const inChopRange = !inVehicle && targetTree !== null;
+  const inChopRange =
+    !inVehicle && activeHotbarSlot === 1 && pumpNozzleState !== 'held' && targetTree !== null;
   const currentTool = getToolSpec(toolTier);
+  const fuelStationUnlocked = harvesterLevel > 0 || truckLevel > 0;
+  const jerrycanFuelPct =
+    jerrycans > 0 ? Math.round((jerrycanFuel / JERRYCAN_FUEL_AMOUNT) * 100) : 0;
+  const isNozzleInserted =
+    pumpNozzleState === 'inserted_truck' || pumpNozzleState === 'inserted_harvester';
+  const insertedTankPct =
+    pumpNozzleState === 'inserted_truck'
+      ? truckFuelPct
+      : Math.round((harvesterFuel / HARVESTER_MAX_FUEL) * 100);
 
   const levels = {
     carryLevel,
@@ -395,22 +425,58 @@ export function GameHUD() {
           </div>
         )}
 
-        {inHarvester && harvesterFuel <= 0.05 && (
+        {/* Fuel Notice Toast */}
+        {fuelToast && (
+          <div className="flex items-center gap-2 rounded-xl border border-amber-400/55 bg-slate-950/90 px-4 py-1.5 text-xs font-bold text-amber-200 shadow-2xl backdrop-blur-md sm:text-sm">
+            <Fuel className="h-4 w-4 shrink-0 text-amber-400" />
+            <span>{fuelToast}</span>
+          </div>
+        )}
+
+        {/* Active Physical Pump Dispensing Live Readout */}
+        {isNozzleInserted && (
+          <div className="flex items-center gap-3 rounded-xl border border-emerald-400/55 bg-emerald-950/90 px-4 py-2 text-xs font-semibold text-emerald-100 shadow-xl backdrop-blur-md">
+            <Fuel className="h-4 w-4 animate-pulse text-emerald-400" />
+            <span>
+              Rifornimento {pumpNozzleState === 'inserted_truck' ? 'Camion' : 'Harvester'}:{' '}
+              <span className="font-mono font-bold text-white">{insertedTankPct}%</span>
+            </span>
+            <div className="h-2 w-24 overflow-hidden rounded-full bg-slate-900">
+              <div
+                className="h-full bg-emerald-400 transition-[width] duration-100"
+                style={{ width: `${insertedTankPct}%` }}
+              />
+            </div>
+            <span className="font-mono text-emerald-300">{pumpSessionLiters.toFixed(1)} L</span>
+            <span className="font-mono font-bold text-amber-300">${pumpSessionCost}</span>
+          </div>
+        )}
+
+        {/* Contextual Fuel Nozzle / Jerrycan Prompt */}
+        {!inVehicle && fuelInteractionPrompt && (
+          <div className="flex items-center gap-2 rounded-xl border border-emerald-400/55 bg-slate-950/90 px-4 py-1.5 text-xs font-semibold text-emerald-200 shadow-xl backdrop-blur-md sm:text-sm">
+            <Fuel className="h-4 w-4 shrink-0 text-emerald-400" />
+            <span>{fuelInteractionPrompt}</span>
+          </div>
+        )}
+
+        {((inHarvester && harvesterFuel <= 0.05) || (inTruck && truckFuel <= 0.05)) && (
           <div className="flex items-center gap-2 rounded-xl border border-rose-400/70 bg-rose-950/90 px-4 py-1.5 text-xs font-bold text-rose-200 shadow-xl backdrop-blur-md sm:text-sm">
             <Fuel className="h-4 w-4 shrink-0 animate-pulse text-rose-400" />
             <span>
-              Serbatoio a secco! Torna alla Stazione Carburante o premi{' '}
+              Serbatoio vuoto — vai alla Pompa Carburante o premi{' '}
               <span className="font-mono text-white">G</span> per usare una Tanica ({jerrycans})
             </span>
           </div>
         )}
 
-        {inHarvester && inFuelZone && (
+        {inVehicle && inFuelZone && (
           <div className="pointer-events-auto flex items-center gap-3 rounded-xl border border-emerald-400/50 bg-emerald-950/85 px-4 py-1.5 text-xs font-semibold text-emerald-200 shadow-lg backdrop-blur-md">
             <Fuel className="h-4 w-4 text-emerald-400" />
             <span>
-              Stazione Carburante — Rifornimento attivo ($0.60/L) • Tieni{' '}
-              <span className="font-mono font-bold text-white">R</span> o resta fermo
+              Stazione Carburante ($0.60/L) — Scendi con{' '}
+              <span className="font-mono font-bold text-white">F</span> e prendi la pistola con{' '}
+              <span className="font-mono font-bold text-white">E</span>
             </span>
             <button
               type="button"
@@ -580,8 +646,48 @@ export function GameHUD() {
                 </span>
                 <span className="text-slate-500">•</span>
                 <span className="font-mono text-[11px] text-emerald-300">
-                  {truckCurW} / {truckMaxW} peso ({truckCargo.length} tronchi)
+                  {truckCurW}/{truckMaxW} peso
                 </span>
+                <span className="text-slate-500">•</span>
+                <div className="flex items-center gap-1.5">
+                  <Fuel
+                    className={`h-3.5 w-3.5 ${
+                      truckFuelPct <= 15
+                        ? 'animate-pulse text-rose-400'
+                        : truckFuelPct <= 35
+                          ? 'text-amber-400'
+                          : 'text-emerald-400'
+                    }`}
+                  />
+                  <div className="h-2 w-16 overflow-hidden rounded-full bg-slate-800">
+                    <div
+                      className={`h-full transition-[width] duration-100 ${
+                        truckFuelPct <= 15
+                          ? 'bg-rose-500'
+                          : truckFuelPct <= 35
+                            ? 'bg-amber-400'
+                            : 'bg-emerald-400'
+                      }`}
+                      style={{ width: `${truckFuelPct}%` }}
+                    />
+                  </div>
+                  <span className="font-mono text-[11px] font-bold text-slate-200">
+                    {truckFuelPct}%
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  disabled={jerrycans <= 0 || truckFuel >= truckMaxFuel - 0.5}
+                  onClick={useJerrycan}
+                  className={`pointer-events-auto ml-1 rounded-md px-2 py-0.5 text-[10px] font-bold transition ${
+                    jerrycans > 0 && truckFuel < truckMaxFuel - 0.5
+                      ? 'cursor-pointer bg-amber-400 text-slate-950 hover:bg-amber-300'
+                      : 'cursor-not-allowed bg-slate-800 text-slate-500'
+                  }`}
+                  title="Usa una tanica portatile (+35L carburante) [G]"
+                >
+                  Tanica [G]: {jerrycans}
+                </button>
               </>
             ) : (
               <>
@@ -650,8 +756,6 @@ export function GameHUD() {
                 <span className="mx-1.5 text-slate-600">|</span>
                 <span className="font-semibold text-white">Shift</span> Turbo
                 <span className="mx-1.5 text-slate-600">|</span>
-                <span className="font-semibold text-emerald-300">R</span> Pompa
-                <span className="mx-1.5 text-slate-600">|</span>
                 <span className="font-semibold text-amber-300">G</span> Tanica
                 <span className="mx-1.5 text-slate-600">|</span>
                 <span className="font-semibold text-sky-300">F</span> Scendi
@@ -662,17 +766,20 @@ export function GameHUD() {
                 <span className="mx-1.5 text-slate-600">|</span>
                 <span className="font-semibold text-white">Shift</span> Turbo
                 <span className="mx-1.5 text-slate-600">|</span>
-                <span className="font-semibold text-emerald-300">M</span> Mappa
+                <span className="font-semibold text-amber-300">G</span> Tanica
                 <span className="mx-1.5 text-slate-600">|</span>
-                <span className="font-semibold text-amber-300">F</span> Scendi
+                <span className="font-semibold text-sky-300">F</span> Scendi
               </>
             ) : (
               <>
                 <span className="font-semibold text-emerald-400">WASD</span> Muovi
                 <span className="mx-1.5 text-slate-600">|</span>
-                <span className="font-semibold text-amber-300">Click Sx / F</span> Taglia
+                <span className="font-semibold text-amber-300">1/2</span> Mano
                 <span className="mx-1.5 text-slate-600">|</span>
-                <span className="font-semibold text-emerald-300">U</span> Upgrade
+                <span className="font-semibold text-amber-300">Click Sx</span>{' '}
+                {activeHotbarSlot === 2 ? 'Versa' : 'Taglia'}
+                <span className="mx-1.5 text-slate-600">|</span>
+                <span className="font-semibold text-emerald-300">E</span> Pompa / Raccogli
                 <span className="mx-1.5 text-slate-600">|</span>
                 <span className="font-semibold text-sky-300">V</span> 1ª/3ª
                 <span className="mx-1.5 text-slate-600">|</span>
@@ -681,6 +788,111 @@ export function GameHUD() {
             )}
           </div>
         </div>
+
+        {/* Bottom-Center Compact Hand Hotbar (On Foot Only) */}
+        {!inVehicle && (
+          <div className="pointer-events-auto flex flex-col items-center gap-1.5">
+            {pumpNozzleState === 'held' && (
+              <div className="flex items-center gap-2 rounded-full border border-emerald-400/60 bg-emerald-950/90 px-3.5 py-1 text-[11px] font-bold text-emerald-200 shadow-lg backdrop-blur-md">
+                <Fuel className="h-3.5 w-3.5 text-emerald-400" />
+                <span>Pistola Pompa in mano • Inserisci nel serbatoio [E]</span>
+              </div>
+            )}
+
+            <div className="flex items-center gap-2 rounded-2xl border border-white/15 bg-slate-950/80 p-1.5 shadow-2xl backdrop-blur-md">
+              {/* Slot [1]: Equipped Cutting Tool */}
+              <button
+                type="button"
+                onClick={() => pumpNozzleState !== 'held' && setActiveHotbarSlot(1)}
+                className={`relative flex w-36 cursor-pointer items-center gap-2.5 rounded-xl border px-3 py-2 text-left transition ${
+                  pumpNozzleState !== 'held' && activeHotbarSlot === 1
+                    ? 'border-amber-400/80 bg-amber-500/15 text-white shadow-inner'
+                    : 'border-white/10 bg-slate-900/65 text-slate-300 hover:border-white/25 hover:bg-slate-800/80'
+                }`}
+                title="Seleziona Attrezzo di Taglio [1]"
+              >
+                <kbd className="absolute top-1 right-1.5 rounded bg-slate-800/90 px-1 py-0.5 font-mono text-[9px] font-bold text-slate-300">
+                  1
+                </kbd>
+                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-amber-500/15 text-amber-400">
+                  <Axe className="h-4 w-4" />
+                </div>
+                <div className="min-w-0 flex-1 pr-3">
+                  <div className="truncate text-[11px] font-bold">{currentTool.name}</div>
+                  <div className="font-mono text-[10px] text-emerald-300">
+                    {currentTool.damage} dmg
+                  </div>
+                </div>
+              </button>
+
+              {/* Slot [2]: Portable Fuel Jerrycan */}
+              <div
+                onClick={() => pumpNozzleState !== 'held' && setActiveHotbarSlot(2)}
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => {
+                  if ((e.key === 'Enter' || e.key === ' ') && pumpNozzleState !== 'held') {
+                    setActiveHotbarSlot(2);
+                  }
+                }}
+                className={`relative flex w-44 cursor-pointer items-center gap-2.5 rounded-xl border px-3 py-2 text-left transition ${
+                  pumpNozzleState !== 'held' && activeHotbarSlot === 2
+                    ? 'border-rose-400/80 bg-rose-500/15 text-white shadow-inner'
+                    : 'border-white/10 bg-slate-900/65 text-slate-300 hover:border-white/25 hover:bg-slate-800/80'
+                }`}
+                title="Seleziona Tanica di Benzina [2]"
+              >
+                <kbd className="absolute top-1 right-1.5 rounded bg-slate-800/90 px-1 py-0.5 font-mono text-[9px] font-bold text-slate-300">
+                  2
+                </kbd>
+                <div
+                  className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${
+                    jerrycans > 0 ? 'bg-rose-500/20 text-rose-400' : 'bg-slate-800 text-slate-500'
+                  }`}
+                >
+                  <Fuel className="h-4 w-4" />
+                </div>
+                <div className="min-w-0 flex-1 pr-2">
+                  <div className="flex items-center gap-1.5 text-[11px] font-bold">
+                    <span>Tanica</span>
+                    <span className="rounded bg-slate-800 px-1 py-0.2 font-mono text-[10px] text-amber-300">
+                      ×{jerrycans}
+                    </span>
+                  </div>
+                  <div className="mt-1 flex items-center gap-1.5">
+                    <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-800">
+                      <div
+                        className="h-full rounded-full bg-gradient-to-r from-rose-500 to-amber-400 transition-[width] duration-100"
+                        style={{ width: `${jerrycanFuelPct}%` }}
+                      />
+                    </div>
+                    <span className="font-mono text-[9px] text-slate-300">
+                      {Math.round(jerrycanFuel)}L
+                    </span>
+                  </div>
+                </div>
+                {fuelStationUnlocked && inFuelZone && (
+                  <button
+                    type="button"
+                    disabled={jerrycans >= MAX_JERRYCANS || money < JERRYCAN_COST}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      buyJerrycan();
+                    }}
+                    className={`rounded-lg px-2 py-1 font-mono text-[10px] font-bold transition ${
+                      jerrycans < MAX_JERRYCANS && money >= JERRYCAN_COST
+                        ? 'cursor-pointer bg-amber-400 text-slate-950 hover:bg-amber-300'
+                        : 'cursor-not-allowed bg-slate-800 text-slate-500'
+                    }`}
+                    title={`Compra tanica piena (+${JERRYCAN_FUEL_AMOUNT}L) per $${JERRYCAN_COST}`}
+                  >
+                    +${JERRYCAN_COST}
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* Bottom-Right Stack: Interactive Minimap + Compact Target Tree Widget */}
         <div className="flex flex-col items-end gap-2">

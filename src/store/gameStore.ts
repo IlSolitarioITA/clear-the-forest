@@ -39,6 +39,8 @@ import { worldSim } from '../engine/worldSim';
 
 export type GraphicsSettings = SavedGraphics;
 export type AppScreen = 'home' | 'playing';
+export type HotbarSlot = 1 | 2;
+export type PumpNozzleState = 'holstered' | 'held' | 'inserted_truck' | 'inserted_harvester';
 
 export interface TargetTreeInfo {
   treeIdx: number;
@@ -113,11 +115,19 @@ interface GameState {
   harvesterLevel: number;
   harvesterFuel: number; // 0..100
   jerrycans: number; // 0..5 portable fuel cans
+  jerrycanFuel: number; // 0..JERRYCAN_FUEL_AMOUNT remaining in active can
+  activeHotbarSlot: HotbarSlot;
+  pumpNozzleState: PumpNozzleState;
+  pumpSessionLiters: number;
+  pumpSessionCost: number;
+  fuelInteractionPrompt: string | null;
+  fuelNotice: { text: string; id: number } | null;
   harvesterCargo: TreeSpecies[];
   inHarvester: boolean;
   nearHarvester: boolean;
   inFuelZone: boolean;
   truckLevel: number; // 0..3
+  truckFuel: number;
   truckCargo: TreeSpecies[];
   inTruck: boolean;
   nearTruck: boolean;
@@ -164,10 +174,18 @@ interface GameState {
   setNearTruck: (near: boolean) => void;
   setInTruck: (driving: boolean) => void;
   setInFuelZone: (inZone: boolean) => void;
+  setActiveHotbarSlot: (slot: HotbarSlot) => void;
+  setPumpNozzleState: (next: PumpNozzleState) => void;
+  setFuelInteractionPrompt: (prompt: string | null) => void;
+  triggerFuelNotice: (text: string) => void;
+  resetPumpSession: () => void;
+  pourJerrycanFuel: (target: 'truck' | 'harvester', liters: number) => boolean;
   setToolHeatState: (heat: number, overheated: boolean) => void;
   setAxeStaminaState: (stamina: number, exhausted: boolean) => void;
   consumeHarvesterFuel: (amount: number) => void;
   refuelHarvesterAtPump: (liters: number) => boolean;
+  consumeTruckFuel: (amount: number) => void;
+  refuelTruckAtPump: (liters: number) => boolean;
   buyJerrycan: () => boolean;
   useJerrycan: () => boolean;
   updateGraphics: (partial: Partial<GraphicsSettings>) => void;
@@ -198,8 +216,10 @@ interface GameState {
 
 let earnCounter = 0;
 let memeCounter = 0;
+let fuelNoticeCounter = 0;
 let lastMemeMs = 0;
 let lastActionSaveMs = 0;
+let lastVehicleToggleMs = 0;
 
 const EDGE_MEMES = [
   'Il tuo lavoro non è ancora finito… dove pensi di andare?',
@@ -232,7 +252,9 @@ function extractSaveFields(s: GameState) {
     harvesterLevel: s.harvesterLevel,
     harvesterFuel: s.harvesterFuel,
     jerrycans: s.jerrycans,
+    jerrycanFuel: s.jerrycanFuel,
     truckLevel: s.truckLevel,
+    truckFuel: s.truckFuel,
     droneCount: s.droneCount,
     carriedLogs: s.carriedLogs,
     harvesterCargo: s.harvesterCargo,
@@ -269,11 +291,21 @@ export const useGameStore = create<GameState>((set, get) => ({
   harvesterLevel: bootSavedData ? bootSavedData.harvesterLevel : 0,
   harvesterFuel: bootSavedData ? bootSavedData.harvesterFuel : HARVESTER_MAX_FUEL,
   jerrycans: bootSavedData ? bootSavedData.jerrycans : 0,
+  jerrycanFuel: bootSavedData
+    ? bootSavedData.jerrycanFuel
+    : 0,
+  activeHotbarSlot: 1,
+  pumpNozzleState: 'holstered',
+  pumpSessionLiters: 0,
+  pumpSessionCost: 0,
+  fuelInteractionPrompt: null,
+  fuelNotice: null,
   harvesterCargo: bootSavedData ? bootSavedData.harvesterCargo : [],
   inHarvester: false,
   nearHarvester: false,
   inFuelZone: false,
   truckLevel: bootSavedData ? bootSavedData.truckLevel : 0,
+  truckFuel: bootSavedData ? bootSavedData.truckFuel : 80,
   truckCargo: bootSavedData ? bootSavedData.truckCargo : [],
   inTruck: false,
   nearTruck: false,
@@ -337,11 +369,19 @@ export const useGameStore = create<GameState>((set, get) => ({
       harvesterLevel: data.harvesterLevel,
       harvesterFuel: data.harvesterFuel,
       jerrycans: data.jerrycans,
+      jerrycanFuel: data.jerrycanFuel,
+      activeHotbarSlot: 1,
+      pumpNozzleState: 'holstered',
+      pumpSessionLiters: 0,
+      pumpSessionCost: 0,
+      fuelInteractionPrompt: null,
+      fuelNotice: null,
       harvesterCargo: data.harvesterCargo,
       inHarvester: false,
       nearHarvester: false,
       inFuelZone: false,
       truckLevel: data.truckLevel,
+      truckFuel: data.truckFuel,
       truckCargo: data.truckCargo,
       inTruck: false,
       nearTruck: false,
@@ -391,11 +431,19 @@ export const useGameStore = create<GameState>((set, get) => ({
       harvesterLevel: 0,
       harvesterFuel: HARVESTER_MAX_FUEL,
       jerrycans: 0,
+      jerrycanFuel: 0,
+      activeHotbarSlot: 1,
+      pumpNozzleState: 'holstered',
+      pumpSessionLiters: 0,
+      pumpSessionCost: 0,
+      fuelInteractionPrompt: null,
+      fuelNotice: null,
       harvesterCargo: [],
       inHarvester: false,
       nearHarvester: false,
       inFuelZone: false,
       truckLevel: 0,
+      truckFuel: 80,
       truckCargo: [],
       inTruck: false,
       nearTruck: false,
@@ -441,10 +489,13 @@ export const useGameStore = create<GameState>((set, get) => ({
     }
     audioEngine.updateHarvesterEngine(false, 0, false);
     audioEngine.updateChainsawAudio(false, false, false, false, 1);
+    audioEngine.updateFuelPourAudio(false, 'pump');
     set({
       appScreen: 'home',
       inHarvester: false,
       inTruck: false,
+      pumpNozzleState: 'holstered',
+      fuelInteractionPrompt: null,
       settingsOpen: false,
       upgradeModalOpen: false,
       legalModalOpen: false,
@@ -493,22 +544,143 @@ export const useGameStore = create<GameState>((set, get) => ({
   setNearUpgradeKiosk: (nearUpgradeKiosk) => set({ nearUpgradeKiosk }),
   setNearHarvester: (nearHarvester) => set({ nearHarvester }),
   setInHarvester: (inHarvester) => {
+    const now = performance.now();
+    if (now - lastVehicleToggleMs < 220) return;
+    lastVehicleToggleMs = now;
     if (inHarvester && document.pointerLockElement) {
       document.exitPointerLock?.();
     }
+    const prevNozzle = get().pumpNozzleState;
+    const autoDisconnect =
+      inHarvester && (prevNozzle === 'held' || prevNozzle === 'inserted_harvester');
+    if (autoDisconnect) {
+      audioEngine.playNozzleClick();
+      audioEngine.updateFuelPourAudio(false, 'pump');
+    }
     set({
       inHarvester,
-      ...(inHarvester ? { inTruck: false, targetTree: null } : { inFuelZone: false }),
+      ...(inHarvester
+        ? {
+            inTruck: false,
+            targetTree: null,
+            fuelInteractionPrompt: null,
+            ...(autoDisconnect
+              ? {
+                  pumpNozzleState: 'holstered',
+                  fuelNotice: {
+                    text: 'Pistola scollegata in sicurezza prima di partire',
+                    id: ++fuelNoticeCounter,
+                  },
+                }
+              : {}),
+          }
+        : { inFuelZone: false }),
     });
   },
   setNearTruck: (nearTruck) => set({ nearTruck }),
   setInTruck: (inTruck) => {
+    const now = performance.now();
+    if (now - lastVehicleToggleMs < 220) return;
+    lastVehicleToggleMs = now;
     if (inTruck && document.pointerLockElement) {
       document.exitPointerLock?.();
     }
-    set({ inTruck, ...(inTruck ? { inHarvester: false, targetTree: null } : {}) });
+    const prevNozzle = get().pumpNozzleState;
+    const autoDisconnect = inTruck && (prevNozzle === 'held' || prevNozzle === 'inserted_truck');
+    if (autoDisconnect) {
+      audioEngine.playNozzleClick();
+      audioEngine.updateFuelPourAudio(false, 'pump');
+    }
+    set({
+      inTruck,
+      ...(inTruck
+        ? {
+            inHarvester: false,
+            targetTree: null,
+            fuelInteractionPrompt: null,
+            ...(autoDisconnect
+              ? {
+                  pumpNozzleState: 'holstered',
+                  fuelNotice: {
+                    text: 'Pistola scollegata in sicurezza prima di partire',
+                    id: ++fuelNoticeCounter,
+                  },
+                }
+              : {}),
+          }
+        : { inFuelZone: false }),
+    });
   },
   setInFuelZone: (inFuelZone) => set({ inFuelZone }),
+  setActiveHotbarSlot: (activeHotbarSlot) => set({ activeHotbarSlot }),
+  setPumpNozzleState: (pumpNozzleState) => {
+    const prev = get().pumpNozzleState;
+    if (prev !== pumpNozzleState) {
+      audioEngine.playNozzleClick();
+    }
+    set({
+      pumpNozzleState,
+      ...(pumpNozzleState === 'holstered'
+        ? { pumpSessionLiters: 0, pumpSessionCost: 0 }
+        : {}),
+    });
+  },
+  setFuelInteractionPrompt: (fuelInteractionPrompt) => set({ fuelInteractionPrompt }),
+  triggerFuelNotice: (text) =>
+    set({ fuelNotice: { text, id: ++fuelNoticeCounter } }),
+  resetPumpSession: () => set({ pumpSessionLiters: 0, pumpSessionCost: 0 }),
+  pourJerrycanFuel: (target, liters) => {
+    const s = get();
+    if (s.jerrycans <= 0 || s.jerrycanFuel <= 0.01) return false;
+    if (target === 'truck') {
+      if (s.truckLevel <= 0) return false;
+      const maxFuel = getTruckSpec(s.truckLevel).maxFuel;
+      const needed = maxFuel - s.truckFuel;
+      if (needed <= 0.05) return false;
+      const toPour = Math.min(needed, liters, s.jerrycanFuel);
+      const nextCanFuel = s.jerrycanFuel - toPour;
+      const canEmptied = nextCanFuel <= 0.05;
+      const nextCans = canEmptied ? Math.max(0, s.jerrycans - 1) : s.jerrycans;
+      const reloadedFuel = canEmptied
+        ? nextCans > 0
+          ? JERRYCAN_FUEL_AMOUNT
+          : 0
+        : nextCanFuel;
+      set({
+        truckFuel: Math.min(maxFuel, s.truckFuel + toPour),
+        jerrycans: nextCans,
+        jerrycanFuel: reloadedFuel,
+      });
+      if (canEmptied) {
+        audioEngine.playNozzleClick();
+        scheduleActionSave(() => get().saveGame());
+      }
+      return true;
+    }
+
+    if (s.harvesterLevel <= 0) return false;
+    const needed = HARVESTER_MAX_FUEL - s.harvesterFuel;
+    if (needed <= 0.05) return false;
+    const toPour = Math.min(needed, liters, s.jerrycanFuel);
+    const nextCanFuel = s.jerrycanFuel - toPour;
+    const canEmptied = nextCanFuel <= 0.05;
+    const nextCans = canEmptied ? Math.max(0, s.jerrycans - 1) : s.jerrycans;
+    const reloadedFuel = canEmptied
+      ? nextCans > 0
+        ? JERRYCAN_FUEL_AMOUNT
+        : 0
+      : nextCanFuel;
+    set({
+      harvesterFuel: Math.min(HARVESTER_MAX_FUEL, s.harvesterFuel + toPour),
+      jerrycans: nextCans,
+      jerrycanFuel: reloadedFuel,
+    });
+    if (canEmptied) {
+      audioEngine.playNozzleClick();
+      scheduleActionSave(() => get().saveGame());
+    }
+    return true;
+  },
   setToolHeatState: (toolHeat, toolOverheated) => set({ toolHeat, toolOverheated }),
   setAxeStaminaState: (axeStamina, axeExhausted) => set({ axeStamina, axeExhausted }),
   consumeHarvesterFuel: (amount) => {
@@ -527,32 +699,83 @@ export const useGameStore = create<GameState>((set, get) => ({
     set({
       money: s.money - cost,
       harvesterFuel: Math.min(HARVESTER_MAX_FUEL, s.harvesterFuel + toAdd),
+      pumpSessionLiters: s.pumpSessionLiters + toAdd,
+      pumpSessionCost: s.pumpSessionCost + cost,
     });
+    scheduleActionSave(() => get().saveGame());
+    return true;
+  },
+  consumeTruckFuel: (amount) => {
+    if (amount <= 0) return;
+    set((s) => ({
+      truckFuel: Math.max(0, s.truckFuel - amount),
+    }));
+  },
+  refuelTruckAtPump: (liters) => {
+    const s = get();
+    if (s.truckLevel <= 0) return false;
+    const maxFuel = getTruckSpec(s.truckLevel).maxFuel;
+    const needed = maxFuel - s.truckFuel;
+    if (needed <= 0.05) return false;
+    const toAdd = Math.min(needed, liters);
+    const cost = Math.ceil(toAdd * PUMP_COST_PER_LITER);
+    if (s.money < cost) return false;
+    set({
+      money: s.money - cost,
+      truckFuel: Math.min(maxFuel, s.truckFuel + toAdd),
+      pumpSessionLiters: s.pumpSessionLiters + toAdd,
+      pumpSessionCost: s.pumpSessionCost + cost,
+    });
+    scheduleActionSave(() => get().saveGame());
     return true;
   },
   buyJerrycan: () => {
     const s = get();
-    if (s.harvesterLevel <= 0 || s.jerrycans >= MAX_JERRYCANS || s.money < JERRYCAN_COST) {
+    const hasVehicle = s.harvesterLevel > 0 || s.truckLevel > 0;
+    if (!hasVehicle || s.jerrycans >= MAX_JERRYCANS || s.money < JERRYCAN_COST) {
       return false;
     }
     audioEngine.playUpgradeChime();
     set({
       money: s.money - JERRYCAN_COST,
       jerrycans: s.jerrycans + 1,
+      jerrycanFuel: s.jerrycans === 0 ? JERRYCAN_FUEL_AMOUNT : s.jerrycanFuel,
     });
     get().saveGame();
     return true;
   },
   useJerrycan: () => {
     const s = get();
-    if (s.jerrycans <= 0 || s.harvesterFuel >= HARVESTER_MAX_FUEL - 0.5) return false;
-    audioEngine.playLogOffload();
-    set({
-      jerrycans: s.jerrycans - 1,
-      harvesterFuel: Math.min(HARVESTER_MAX_FUEL, s.harvesterFuel + JERRYCAN_FUEL_AMOUNT),
-    });
-    get().saveGame();
-    return true;
+    if (s.jerrycans <= 0 || s.jerrycanFuel <= 0.05) return false;
+    const pourAmt = s.jerrycanFuel;
+    const nextCans = Math.max(0, s.jerrycans - 1);
+    const nextFuel = nextCans > 0 ? JERRYCAN_FUEL_AMOUNT : 0;
+
+    if (s.inTruck && s.truckLevel > 0) {
+      const maxFuel = getTruckSpec(s.truckLevel).maxFuel;
+      if (s.truckFuel >= maxFuel - 0.5) return false;
+      audioEngine.playLogOffload();
+      set({
+        jerrycans: nextCans,
+        jerrycanFuel: nextFuel,
+        truckFuel: Math.min(maxFuel, s.truckFuel + pourAmt),
+      });
+      get().saveGame();
+      return true;
+    }
+
+    if (s.harvesterLevel > 0 && s.harvesterFuel < HARVESTER_MAX_FUEL - 0.5) {
+      audioEngine.playLogOffload();
+      set({
+        jerrycans: nextCans,
+        jerrycanFuel: nextFuel,
+        harvesterFuel: Math.min(HARVESTER_MAX_FUEL, s.harvesterFuel + pourAmt),
+      });
+      get().saveGame();
+      return true;
+    }
+
+    return false;
   },
   updateGraphics: (partial) => {
     set((state) => ({
@@ -704,9 +927,11 @@ export const useGameStore = create<GameState>((set, get) => ({
         harvesterLevel: s.harvesterLevel + 1,
       });
     } else if (key === 'truck') {
+      const nextLevel = s.truckLevel + 1;
       set({
         money: s.money - cost,
-        truckLevel: s.truckLevel + 1,
+        truckLevel: nextLevel,
+        truckFuel: getTruckSpec(nextLevel).maxFuel,
       });
     } else if (key === 'drone') {
       set({

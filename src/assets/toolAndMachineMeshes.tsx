@@ -455,6 +455,16 @@ export function HarvesterModel({ boomRef, headRef, sawDiscRef, scale = 1 }: Harv
         </mesh>
       </group>
 
+      {/* Left-side Fuel Tank Filler Neck & Cap (matches HARVESTER_FUEL_PORT_LOCAL [-1.22, 1.38, -0.75]) */}
+      <group position={[-1.22, 1.38, -0.75]}>
+        <mesh rotation={[0, 0, Math.PI / 2]} castShadow material={m.darkSteel}>
+          <cylinderGeometry args={[0.13, 0.14, 0.16, 12]} />
+        </mesh>
+        <mesh position={[-0.08, 0, 0]} rotation={[0, 0, Math.PI / 2]} material={m.sawOrange}>
+          <cylinderGeometry args={[0.095, 0.095, 0.06, 12]} />
+        </mesh>
+      </group>
+
       {/* Rear Log Cargo Bunk Stakes (holds harvested logs) */}
       <group position={[0, 1.65, -0.35]}>
         {[-1.08, 1.08].map((sx, i) => (
@@ -702,6 +712,19 @@ export function TruckModel({ tier, scale = 1 }: { tier: 1 | 2 | 3; scale?: numbe
         ))}
       </group>
 
+      {/* Left-side Chassis Fuel Tank & Filler Cap (matches TRUCK_FUEL_PORT_LOCAL [-1.08, 0.92, 0.45]) */}
+      <group position={[-1.02, 0.68, 0.45]}>
+        <mesh rotation={[Math.PI / 2, 0, 0]} castShadow material={m.forgedIron}>
+          <cylinderGeometry args={[0.24, 0.24, 0.85, 12]} />
+        </mesh>
+        <mesh position={[-0.06, 0.24, 0]} castShadow material={m.darkSteel}>
+          <cylinderGeometry args={[0.085, 0.1, 0.12, 10]} />
+        </mesh>
+        <mesh position={[-0.06, 0.31, 0]} material={m.sawOrange}>
+          <cylinderGeometry args={[0.09, 0.09, 0.045, 10]} />
+        </mesh>
+      </group>
+
       {/* Heavy Off-Road Wheels */}
       {wheelZPositions.map((wz, wi) => (
         <group key={wi}>
@@ -717,6 +740,104 @@ export function TruckModel({ tier, scale = 1 }: { tier: 1 | 2 | 3; scale?: numbe
           ))}
         </group>
       ))}
+    </group>
+  );
+}
+
+/**
+ * Detailed Matte PBR Portable Fuel Jerrycan (Slot [2] in Hotbar, visible in 1st & 3rd person).
+ * Centered at handle grip; angled pouring spout faces +Z.
+ */
+export function JerrycanModel({ scale = 1 }: { scale?: number }) {
+  const m = useToolMachineMaterials();
+
+  return (
+    <group scale={scale}>
+      {/* Main ribbed red-orange jerrycan body */}
+      <mesh position={[0, -0.18, 0]} castShadow material={m.sawCrimson}>
+        <boxGeometry args={[0.24, 0.44, 0.36]} />
+      </mesh>
+      {/* Side embossed X-reinforcement plates */}
+      <mesh position={[0.125, -0.18, 0]} rotation={[Math.PI / 4, 0, 0]} material={m.sawOrange}>
+        <boxGeometry args={[0.015, 0.28, 0.045]} />
+      </mesh>
+      <mesh position={[0.125, -0.18, 0]} rotation={[-Math.PI / 4, 0, 0]} material={m.sawOrange}>
+        <boxGeometry args={[0.015, 0.28, 0.045]} />
+      </mesh>
+      <mesh position={[-0.125, -0.18, 0]} rotation={[Math.PI / 4, 0, 0]} material={m.sawOrange}>
+        <boxGeometry args={[0.015, 0.28, 0.045]} />
+      </mesh>
+      <mesh position={[-0.125, -0.18, 0]} rotation={[-Math.PI / 4, 0, 0]} material={m.sawOrange}>
+        <boxGeometry args={[0.015, 0.28, 0.045]} />
+      </mesh>
+      {/* Top carry handle (3-part bridge) */}
+      <mesh position={[0, 0.08, -0.12]} castShadow material={m.sawCrimson}>
+        <boxGeometry args={[0.09, 0.1, 0.05]} />
+      </mesh>
+      <mesh position={[0, 0.08, 0.04]} castShadow material={m.sawCrimson}>
+        <boxGeometry args={[0.09, 0.1, 0.05]} />
+      </mesh>
+      <mesh position={[0, 0.12, -0.04]} castShadow material={m.rubberGrip}>
+        <boxGeometry args={[0.095, 0.045, 0.22]} />
+      </mesh>
+      {/* Filler collar + yellow flexible pouring spout angled forward (+Z) */}
+      <mesh position={[0, 0.06, 0.13]} rotation={[0.42, 0, 0]} material={m.rubberGrip}>
+        <cylinderGeometry args={[0.042, 0.048, 0.08, 10]} />
+      </mesh>
+      <mesh position={[0, 0.14, 0.21]} rotation={[0.72, 0, 0]} castShadow material={m.harvesterYellow}>
+        <cylinderGeometry args={[0.022, 0.036, 0.22, 10]} />
+      </mesh>
+      {/* Spout tip */}
+      <mesh position={[0, 0.22, 0.29]} rotation={[0.92, 0, 0]} material={m.darkSteel}>
+        <cylinderGeometry args={[0.018, 0.022, 0.06, 8]} />
+      </mesh>
+    </group>
+  );
+}
+
+/**
+ * Detailed Metallic Fuel Dispenser Nozzle (holstered on pump, held in 1st/3rd person, or inserted in tank).
+ * Handle grip at origin; curved spout points along +Z; hose swivel connects at [0, -0.16, -0.12].
+ */
+export function FuelNozzleModel({ scale = 1 }: { scale?: number }) {
+  const m = useToolMachineMaterials();
+
+  return (
+    <group scale={scale}>
+      {/* Main nozzle valve body */}
+      <mesh position={[0, 0.05, 0.02]} castShadow material={m.steel}>
+        <boxGeometry args={[0.08, 0.12, 0.24]} />
+      </mesh>
+      {/* Red protective rubber scuff boot */}
+      <mesh position={[0, 0.055, -0.01]} material={m.sawCrimson}>
+        <boxGeometry args={[0.09, 0.13, 0.16]} />
+      </mesh>
+      {/* Ergonomic grip handle */}
+      <mesh position={[0, -0.06, -0.07]} rotation={[0.32, 0, 0]} castShadow material={m.rubberGrip}>
+        <boxGeometry args={[0.06, 0.17, 0.065]} />
+      </mesh>
+      {/* Trigger guard loop */}
+      <mesh position={[0, -0.04, 0.06]} material={m.darkSteel}>
+        <boxGeometry args={[0.035, 0.025, 0.16]} />
+      </mesh>
+      <mesh position={[0, 0.01, 0.12]} material={m.darkSteel}>
+        <boxGeometry args={[0.035, 0.11, 0.025]} />
+      </mesh>
+      {/* Metallic trigger lever */}
+      <mesh position={[0, -0.01, 0.02]} rotation={[-0.35, 0, 0]} material={m.chrome}>
+        <boxGeometry args={[0.028, 0.09, 0.022]} />
+      </mesh>
+      {/* Curved aluminum dispensing spout (+Z) */}
+      <mesh position={[0, 0.055, 0.22]} rotation={[Math.PI / 2, 0, 0]} castShadow material={m.chrome}>
+        <cylinderGeometry args={[0.018, 0.024, 0.24, 10]} />
+      </mesh>
+      <mesh position={[0, 0.025, 0.36]} rotation={[Math.PI / 2 + 0.38, 0, 0]} castShadow material={m.chrome}>
+        <cylinderGeometry args={[0.016, 0.018, 0.14, 10]} />
+      </mesh>
+      {/* Brass swivel fitting at base of handle where flexible hose attaches */}
+      <mesh position={[0, -0.15, -0.11]} rotation={[0.32, 0, 0]} material={m.brass}>
+        <cylinderGeometry args={[0.03, 0.032, 0.07, 10]} />
+      </mesh>
     </group>
   );
 }

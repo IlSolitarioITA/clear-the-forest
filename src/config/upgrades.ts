@@ -128,6 +128,8 @@ export interface TruckTierSpec {
   name: string;
   shortDesc: string;
   maxWeight: number; // Pine=1, Oak=2, Redwood=4
+  maxFuel: number; // Liters
+  fuelBurnRate: number; // Liters/sec at full cruise throttle
   driveSpeed: number;
   pickupRadius: number;
   cost: number;
@@ -137,8 +139,10 @@ export const TRUCK_SPECS: readonly TruckTierSpec[] = [
   {
     level: 1,
     name: 'Camion Leggero 4×4',
-    shortDesc: 'Agile camioncino forestale (40 peso: 40 Pini / 20 Querce / 10 Sequoie)',
+    shortDesc: 'Agile camioncino forestale (40 peso • serbatoio 80L)',
     maxWeight: 40,
+    maxFuel: 80,
+    fuelBurnRate: 1.05,
     driveSpeed: 13.5,
     pickupRadius: 3.6,
     cost: 950,
@@ -146,8 +150,10 @@ export const TRUCK_SPECS: readonly TruckTierSpec[] = [
   {
     level: 2,
     name: 'Camion Medio 6×6',
-    shortDesc: 'Pianale rinforzato a 6 ruote (90 peso) per grandi carichi di Querce',
+    shortDesc: 'Pianale rinforzato a 6 ruote (90 peso • serbatoio 120L)',
     maxWeight: 90,
+    maxFuel: 120,
+    fuelBurnRate: 1.25,
     driveSpeed: 15.5,
     pickupRadius: 4.3,
     cost: 2600,
@@ -155,8 +161,10 @@ export const TRUCK_SPECS: readonly TruckTierSpec[] = [
   {
     level: 3,
     name: 'Camion Pesante Gigante',
-    shortDesc: 'Colosso 8×8 da legname (180 peso): svuota interi settori di Sequoie',
+    shortDesc: 'Colosso 8×8 da legname (180 peso • serbatoio 170L)',
     maxWeight: 180,
+    maxFuel: 170,
+    fuelBurnRate: 1.45,
     driveSpeed: 17.5,
     pickupRadius: 5.0,
     cost: 6200,

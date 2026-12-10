@@ -1,5 +1,6 @@
 import {
   HARVESTER_MAX_FUEL,
+  JERRYCAN_FUEL_AMOUNT,
   MAX_JERRYCANS,
   TOTAL_TREES,
   TreeSpecies,
@@ -10,6 +11,7 @@ import {
 import {
   CARRY_CAPACITY_LEVELS,
   getHarvesterSpec,
+  getTruckSpec,
   MAX_CARRY_LEVEL,
   MAX_DRONES,
   MAX_HARVESTER_LEVEL,
@@ -56,7 +58,9 @@ export interface SavedGamePayload {
   harvesterLevel: number;
   harvesterFuel: number;
   jerrycans: number;
+  jerrycanFuel: number;
   truckLevel: number;
+  truckFuel: number;
   droneCount: number;
   carriedLogs: TreeSpecies[];
   harvesterCargo: TreeSpecies[];
@@ -83,6 +87,7 @@ export interface SaveSlotSummary {
   harvesterFuel: number;
   jerrycans: number;
   truckLevel: number;
+  truckFuel: number;
   droneCount: number;
 }
 
@@ -192,7 +197,13 @@ export function validateAndSanitizeSave(raw: unknown, fallbackSlotId = 0): Saved
   const harvesterLevel = sanitizeInt(obj.harvesterLevel, 0, MAX_HARVESTER_LEVEL, 0);
   const harvesterFuel = sanitizeFloat(obj.harvesterFuel, 0, HARVESTER_MAX_FUEL, HARVESTER_MAX_FUEL);
   const jerrycans = sanitizeInt(obj.jerrycans, 0, MAX_JERRYCANS, 0);
+  const jerrycanFuel =
+    jerrycans > 0
+      ? sanitizeFloat(obj.jerrycanFuel, 0.5, JERRYCAN_FUEL_AMOUNT, JERRYCAN_FUEL_AMOUNT)
+      : 0;
   const truckLevel = sanitizeInt(obj.truckLevel, 0, MAX_TRUCK_LEVEL, 0);
+  const truckMaxFuel = truckLevel > 0 ? getTruckSpec(truckLevel).maxFuel : 80;
+  const truckFuel = sanitizeFloat(obj.truckFuel, 0, truckMaxFuel, truckMaxFuel);
   const droneCount = sanitizeInt(obj.droneCount, 0, MAX_DRONES, 0);
   const money = sanitizeInt(obj.money, 0, 999_999_999, 0);
   const felledBitmask = sanitizeBitmask(obj.felledBitmask);
@@ -231,7 +242,9 @@ export function validateAndSanitizeSave(raw: unknown, fallbackSlotId = 0): Saved
     harvesterLevel,
     harvesterFuel,
     jerrycans,
+    jerrycanFuel,
     truckLevel,
+    truckFuel,
     droneCount,
     carriedLogs: sanitizeLogArray(obj.carriedLogs, shoulderCap),
     harvesterCargo: sanitizeLogArray(obj.harvesterCargo, harvesterCap),
@@ -445,6 +458,7 @@ export function listSaveSlots(): SaveSlotSummary[] {
         harvesterFuel: HARVESTER_MAX_FUEL,
         jerrycans: 0,
         truckLevel: 0,
+        truckFuel: 80,
         droneCount: 0,
       });
     } else {
@@ -463,6 +477,7 @@ export function listSaveSlots(): SaveSlotSummary[] {
         harvesterFuel: data.harvesterFuel,
         jerrycans: data.jerrycans,
         truckLevel: data.truckLevel,
+        truckFuel: data.truckFuel,
         droneCount: data.droneCount,
       });
     }
@@ -497,7 +512,9 @@ export function writeSlotToStorage(
     harvesterLevel: partial.harvesterLevel,
     harvesterFuel: partial.harvesterFuel,
     jerrycans: partial.jerrycans,
+    jerrycanFuel: partial.jerrycanFuel,
     truckLevel: partial.truckLevel,
+    truckFuel: partial.truckFuel,
     droneCount: partial.droneCount,
     carriedLogs: partial.carriedLogs,
     harvesterCargo: partial.harvesterCargo,

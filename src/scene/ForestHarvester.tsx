@@ -13,7 +13,6 @@ import {
   FUEL_ZONE_HALF_D,
   FUEL_ZONE_HALF_W,
   HALF_WORLD,
-  HARVESTER_MAX_FUEL,
   SAWMILL_INTAKE_POS,
   TreeSpecies,
 } from '../config/constants';
@@ -56,7 +55,6 @@ export function ForestHarvester() {
   const cutCooldownRef = useRef(0);
   const offloadTimerRef = useRef(0);
   const fuelBurnAccumRef = useRef(0);
-  const pumpRefuelTimerRef = useRef(0);
   const lastInFuelZoneRef = useRef(false);
 
   useEffect(() => {
@@ -94,10 +92,11 @@ export function ForestHarvester() {
       if (!s.inHarvester || s.settingsOpen || s.upgradeModalOpen || s.legalModalOpen) return;
 
       if (e.code === 'KeyF' && !e.repeat) {
+        e.stopImmediatePropagation();
         clearInputs();
         // Place player safely to the left of the harvester cabin upon exit
-        const exitX = worldSim.harvesterPos.x - Math.cos(worldSim.harvesterYaw) * 2.8;
-        const exitZ = worldSim.harvesterPos.z + Math.sin(worldSim.harvesterYaw) * 2.8;
+        const exitX = worldSim.harvesterPos.x - Math.cos(worldSim.harvesterYaw) * 3.1;
+        const exitZ = worldSim.harvesterPos.z + Math.sin(worldSim.harvesterYaw) * 3.1;
         worldSim.playerPos.set(exitX, getTerrainHeight(exitX, exitZ), exitZ);
         s.setInHarvester(false);
         audioEngine.updateHarvesterEngine(false, 0);
@@ -292,7 +291,7 @@ export function ForestHarvester() {
         }
       }
 
-      // Fuel Station Bay check & Direct Pump Refueling (hold R or parked in bay!)
+      // Fuel Station Bay check (step out with F to grab the physical pump nozzle!)
       const inFuelBay =
         Math.abs(worldSim.harvesterPos.x - FUEL_STATION_X) <= FUEL_ZONE_HALF_W &&
         Math.abs(worldSim.harvesterPos.z - FUEL_STATION_Z) <= FUEL_ZONE_HALF_D;
@@ -300,20 +299,6 @@ export function ForestHarvester() {
       if (inFuelBay !== lastInFuelZoneRef.current) {
         lastInFuelZoneRef.current = inFuelBay;
         store.setInFuelZone(inFuelBay);
-      }
-
-      if (
-        inFuelBay &&
-        store.harvesterFuel < HARVESTER_MAX_FUEL - 0.1 &&
-        (keys.has('KeyR') || Math.abs(fwd) < 0.05)
-      ) {
-        pumpRefuelTimerRef.current -= dt;
-        if (pumpRefuelTimerRef.current <= 0) {
-          pumpRefuelTimerRef.current = 0.16;
-          if (store.refuelHarvesterAtPump(3.5)) {
-            audioEngine.playLogOffload();
-          }
-        }
       }
 
       // Smooth 3rd-person follow camera behind Harvester

@@ -13,6 +13,7 @@ import {
 import { getEffectiveWoodValue } from '../config/upgrades';
 import { MAX_FLYING_LOGS, worldSim } from '../engine/worldSim';
 import { useGameStore } from '../store/gameStore';
+import { FuelStationPump } from './FuelStationPump';
 
 const LOG_STACK_OFFSETS: ReadonlyArray<[number, number, number]> = [
   [-1.05, 0.34, 0],
@@ -62,7 +63,7 @@ const _color = new THREE.Color();
 
 export function SawmillBase() {
   const assets = useMemo(() => getTreeAssets(), []);
-  const harvesterUnlocked = useGameStore((s) => s.harvesterLevel > 0);
+  const fuelStationUnlocked = useGameStore((s) => s.harvesterLevel > 0 || s.truckLevel > 0);
 
   // Refs mutated inside useFrame (zero useState)
   const sawCarriageRef = useRef<THREE.Group>(null);
@@ -1043,7 +1044,7 @@ export function SawmillBase() {
           <boxGeometry args={[6.4, 0.12, 5.6]} />
         </mesh>
 
-        {!harvesterUnlocked ? (
+        {!fuelStationUnlocked ? (
           /* STATE A: UNDER CONSTRUCTION (fences, materials, construction sign) */
           <group name="fuel-station-construction">
             {/* Perimeter orange/white construction barriers */}
@@ -1113,12 +1114,12 @@ export function SawmillBase() {
               </Text>
               <Text
                 position={[0, 1.62, 0.09]}
-                fontSize={0.14}
+                fontSize={0.135}
                 color="#cbd5e1"
                 anchorX="center"
                 anchorY="middle"
               >
-                (Sblocca con Harvester)
+                (Sblocca con Camion o Harvester)
               </Text>
             </group>
           </group>
@@ -1155,10 +1156,10 @@ export function SawmillBase() {
               anchorY="middle"
               fontWeight={800}
             >
-              CARBURANTE [R]
+              CARBURANTE [E]
             </Text>
 
-            {/* Fuel Pump Island + PBR Dispenser + Hose & Nozzle */}
+            {/* Fuel Pump Island + PBR Dispenser + Holster Socket (Dynamic Hose & Nozzle in FuelStationPump) */}
             <group position={[-2.4, 0.12, 0]}>
               <mesh position={[0, 0.1, 0]} castShadow receiveShadow material={materials.concrete}>
                 <boxGeometry args={[1.35, 0.2, 2.7]} />
@@ -1170,16 +1171,16 @@ export function SawmillBase() {
               <mesh position={[0.02, 1.48, 0]} material={materials.signDark}>
                 <boxGeometry args={[0.8, 0.52, 0.72]} />
               </mesh>
-              {/* Glowing digital fuel meter screen */}
-              <mesh position={[0.43, 1.48, 0]} material={materials.pumpScreen}>
-                <boxGeometry args={[0.02, 0.34, 0.56]} />
+              {/* Dark recessed digital meter screen bezel (live Text rendered by FuelStationPump) */}
+              <mesh position={[0.425, 1.48, 0]} material={materials.signDark}>
+                <boxGeometry args={[0.02, 0.36, 0.58]} />
               </mesh>
-              {/* Fuel hose & nozzle */}
-              <mesh position={[0.46, 0.92, 0.42]} material={materials.signDark}>
-                <cylinderGeometry args={[0.04, 0.04, 1.05, 8]} />
+              {/* Side nozzle holster boot + upper hose outlet swivel */}
+              <mesh position={[0.41, 1.12, 0.38]} material={materials.darkSteel}>
+                <boxGeometry args={[0.12, 0.28, 0.14]} />
               </mesh>
-              <mesh position={[0.48, 1.32, 0.42]} rotation={[0, 0, -0.4]} material={materials.steel}>
-                <boxGeometry args={[0.18, 0.08, 0.08]} />
+              <mesh position={[0.41, 1.54, 0.38]} rotation={[0, 0, Math.PI / 2]} material={materials.steel}>
+                <cylinderGeometry args={[0.045, 0.045, 0.1, 10]} />
               </mesh>
               {/* Reserve Jerrycan Rack beside pump */}
               <mesh position={[0, 0.42, -0.88]} castShadow material={materials.pumpRed}>
@@ -1192,6 +1193,9 @@ export function SawmillBase() {
           </group>
         )}
       </group>
+
+      {/* Dynamic 3D Fuel Station Hose, Nozzle, Target Rings & Pouring Droplets */}
+      <FuelStationPump unlocked={fuelStationUnlocked} />
     </group>
   );
 }

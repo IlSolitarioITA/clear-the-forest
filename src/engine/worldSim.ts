@@ -1,10 +1,24 @@
 import * as THREE from 'three';
-import { TreeSpecies } from '../config/constants';
+import { FUEL_STATION_X, FUEL_STATION_Z, TreeSpecies } from '../config/constants';
 
 export const MAX_FALLING_TREES = 32;
 export const MAX_GROUND_LOGS = 256;
 export const MAX_LEAF_PARTICLES = 240;
 export const MAX_FLYING_LOGS = 32;
+export const MAX_HOSE_LENGTH = 9.4;
+
+export const TRUCK_FUEL_PORT_LOCAL = new THREE.Vector3(-1.08, 0.92, 0.45);
+export const HARVESTER_FUEL_PORT_LOCAL = new THREE.Vector3(-1.22, 1.38, -0.75);
+export const HOSE_ANCHOR_POS = new THREE.Vector3(
+  FUEL_STATION_X - 2.4 + 0.42,
+  1.66,
+  FUEL_STATION_Z + 0.38
+);
+export const HOSE_HOLSTER_POS = new THREE.Vector3(
+  FUEL_STATION_X - 2.4 + 0.46,
+  1.22,
+  FUEL_STATION_Z + 0.38
+);
 
 export interface FallingTreeSlot {
   active: boolean;
@@ -96,6 +110,13 @@ export const worldSim = {
 
   // Live drone positions for Minimap rendering (zero React state)
   dronePositions: Array.from({ length: 6 }, () => ({ active: false, x: 0, z: 0 })),
+
+  // Manual fuel nozzle & jerrycan pouring live spatial state (mutated in useFrame)
+  nozzleWorldPos: HOSE_HOLSTER_POS.clone(),
+  nozzleHandPos: HOSE_HOLSTER_POS.clone(),
+  pouringJerrycan: false,
+  pourOriginPos: new THREE.Vector3(),
+  pourTargetPos: new THREE.Vector3(),
 
   // Trees whose chunk InstancedMesh needs immediate update (felled -> stump, or stump -> cleared)
   felledQueue: [] as number[],
@@ -318,4 +339,32 @@ export function spawnFlyingLog(
       return;
     }
   }
+}
+
+export function getTruckFuelPortWorld(out: THREE.Vector3): THREE.Vector3 {
+  const sinY = Math.sin(worldSim.truckYaw);
+  const cosY = Math.cos(worldSim.truckYaw);
+  const lx = TRUCK_FUEL_PORT_LOCAL.x;
+  const ly = TRUCK_FUEL_PORT_LOCAL.y;
+  const lz = TRUCK_FUEL_PORT_LOCAL.z;
+  out.set(
+    worldSim.truckPos.x + lx * cosY + lz * sinY,
+    worldSim.truckPos.y + ly,
+    worldSim.truckPos.z - lx * sinY + lz * cosY
+  );
+  return out;
+}
+
+export function getHarvesterFuelPortWorld(out: THREE.Vector3): THREE.Vector3 {
+  const sinY = Math.sin(worldSim.harvesterYaw);
+  const cosY = Math.cos(worldSim.harvesterYaw);
+  const lx = HARVESTER_FUEL_PORT_LOCAL.x;
+  const ly = HARVESTER_FUEL_PORT_LOCAL.y;
+  const lz = HARVESTER_FUEL_PORT_LOCAL.z;
+  out.set(
+    worldSim.harvesterPos.x + lx * cosY + lz * sinY,
+    worldSim.harvesterPos.y + ly,
+    worldSim.harvesterPos.z - lx * sinY + lz * cosY
+  );
+  return out;
 }

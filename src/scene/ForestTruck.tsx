@@ -10,6 +10,8 @@ import {
   DROPOFF_HALF_W,
   FUEL_STATION_X,
   FUEL_STATION_Z,
+  FUEL_ZONE_HALF_D,
+  FUEL_ZONE_HALF_W,
   HALF_WORLD,
   SAWMILL_INTAKE_POS,
 } from '../config/constants';
@@ -43,6 +45,8 @@ export function ForestTruck() {
   const camPitchRef = useRef(0.32);
   const camDistRef = useRef(14.5);
   const offloadTimerRef = useRef(0);
+  const fuelBurnAccumRef = useRef(0);
+  const lastInFuelZoneRef = useRef(false);
 
   useEffect(() => {
     worldSim.truckSpawned = truckLevel > 0;
@@ -78,14 +82,21 @@ export function ForestTruck() {
       if (!s.inTruck || s.settingsOpen || s.upgradeModalOpen || s.legalModalOpen) return;
 
       if (e.code === 'KeyF' && !e.repeat) {
+        e.stopImmediatePropagation();
         clearInputs();
-        const exitX = worldSim.truckPos.x - Math.cos(worldSim.truckYaw) * 2.6;
-        const exitZ = worldSim.truckPos.z + Math.sin(worldSim.truckYaw) * 2.6;
+        const exitX = worldSim.truckPos.x - Math.cos(worldSim.truckYaw) * 3.1;
+        const exitZ = worldSim.truckPos.z + Math.sin(worldSim.truckYaw) * 3.1;
         worldSim.playerPos.set(exitX, getTerrainHeight(exitX, exitZ), exitZ);
         s.setInTruck(false);
         audioEngine.updateHarvesterEngine(false, 0, false);
         return;
       }
+
+      if (e.code === 'KeyG' && !e.repeat) {
+        s.useJerrycan();
+        return;
+      }
+
       keysRef.current.add(e.code);
     };
 
@@ -157,12 +168,14 @@ export function ForestTruck() {
       if (keys.has('KeyQ')) camYawOffsetRef.current += dt * 1.8;
       if (keys.has('KeyE')) camYawOffsetRef.current -= dt * 1.8;
 
-      const turbo = keys.has('ShiftLeft') || keys.has('ShiftRight');
-      const moveSpeed = spec.driveSpeed * (turbo ? 1.35 : 1.0);
+      const hasFuel = store.truckFuel > 0.05;
+      const turbo = hasFuel && (keys.has('ShiftLeft') || keys.has('ShiftRight'));
+      // Empty tank drops Truck to 18% limp speed until refueled
+      const moveSpeed = spec.driveSpeed * (hasFuel ? (turbo ? 1.35 : 1.0) : 0.18);
 
       // Steering works smoothly when moving (and gently at standstill)
       const steerFactor = Math.abs(fwd) > 0.05 ? (fwd >= 0 ? 1 : -1) : 0.45;
-      worldSim.truckYaw += turn * 2.0 * steerFactor * dt;
+      worldSim.truckYaw += turn * (hasFuel ? 2.0 : 0.95) * steerFactor * dt;
 
       const sinY = Math.sin(worldSim.truckYaw);
       const cosY = Math.cos(worldSim.truckYaw);
@@ -204,7 +217,32 @@ export function ForestTruck() {
 
       worldSim.playerPos.copy(worldSim.truckPos);
       worldSim.playerYaw = worldSim.truckYaw;
-      audioEngine.updateHarvesterEngine(true, Math.abs(fwd) * (turbo ? 1.2 : 0.8), false);
+      audioEngine.updateHarvesterEngine(
+        true,
+        Math.abs(fwd) * (hasFuel ? (turbo ? 1.2 : 0.8) : 0.15),
+        false
+      );
+
+      // Fuel consumption while driving (quantized 0.5L updates -> zero per-frame React renders)
+      const burnRate = spec.fuelBurnRate * Math.abs(fwd) * (turbo ? 1.55 : 1.0);
+      if (burnRate > 0 && hasFuel) {
+        fuelBurnAccumRef.current += burnRate * dt;
+        if (fuelBurnAccumRef.current >= 0.5) {
+          const toBurn = fuelBurnAccumRef.current;
+          fuelBurnAccumRef.current = 0;
+          store.consumeTruckFuel(toBurn);
+        }
+      }
+
+      // Fuel Station bay detection (step out with F to grab the physical pump nozzle!)
+      const inFuelBay =
+        Math.abs(worldSim.truckPos.x - FUEL_STATION_X) <= FUEL_ZONE_HALF_W &&
+        Math.abs(worldSim.truckPos.z - FUEL_STATION_Z) <= FUEL_ZONE_HALF_D;
+
+      if (inFuelBay !== lastInFuelZoneRef.current) {
+        lastInFuelZoneRef.current = inFuelBay;
+        store.setInFuelZone(inFuelBay);
+      }
 
       // Auto-collect fallen ground logs within pickupRadius into Truck flatbed (respecting species weight!)
       const rSq = spec.pickupRadius * spec.pickupRadius;
@@ -313,7 +351,23 @@ export function ForestTruck() {
   if (truckLevel <= 0) return null;
 
   return (
-    <group ref={rootRef} name="forest-truck">
+    <group
+      ref={rootRef}
+      name="forest-truck"
+      onClick={(e) => {
+        e.stopPropagation();
+        const s = useGameStore.getState();
+        if (s.inTruck || s.inHarvester || s.settingsOpen || s.upgradeModalOpen || s.legalModalOpen) {
+          return;
+        }
+        const dSq =
+          (worldSim.playerPos.x - worldSim.truckPos.x) ** 2 +
+          (worldSim.playerPos.z - worldSim.truckPos.z) ** 2;
+        if (dSq <= 7.5 * 7.5) {
+          s.setInTruck(true);
+        }
+      }}
+    >
       <TruckModel tier={(truckLevel === 1 ? 1 : truckLevel === 2 ? 2 : 3) as 1 | 2 | 3} />
       <instancedMesh
         ref={cargoMeshRef}

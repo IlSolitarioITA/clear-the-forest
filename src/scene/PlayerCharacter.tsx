@@ -1,13 +1,23 @@
 import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
-import { AxeModel, ChainsawModel } from '../assets/toolAndMachineMeshes';
+import {
+  AxeModel,
+  ChainsawModel,
+  FuelNozzleModel,
+  JerrycanModel,
+} from '../assets/toolAndMachineMeshes';
 import { getTreeAssets, LOG_SCALES, LOG_TINTS } from '../assets/treeGeometries';
 import {
   DROPOFF_CENTER_X,
   DROPOFF_CENTER_Z,
   DROPOFF_HALF_D,
   DROPOFF_HALF_W,
+  FUEL_STATION_X,
+  FUEL_STATION_Z,
+  FUEL_ZONE_HALF_D,
+  FUEL_ZONE_HALF_W,
+  HARVESTER_MAX_FUEL,
   SAWMILL_INTAKE_POS,
   TreeSpecies,
   TreeState,
@@ -16,6 +26,7 @@ import {
   computeEffectiveCutDamage,
   getSpeedMultiplier,
   getToolSpec,
+  getTruckSpec,
 } from '../config/upgrades';
 import { audioEngine } from '../engine/audioEngine';
 import { resolvePlayerCollisions } from '../engine/collisionSystem';
@@ -25,7 +36,16 @@ import {
   queryChoppableTargetsInRadius,
 } from '../engine/forestData';
 import { getTerrainHeight } from '../engine/terrainMath';
-import { MAX_GROUND_LOGS, spawnFlyingLog, worldSim } from '../engine/worldSim';
+import {
+  getHarvesterFuelPortWorld,
+  getTruckFuelPortWorld,
+  HOSE_ANCHOR_POS,
+  HOSE_HOLSTER_POS,
+  MAX_GROUND_LOGS,
+  MAX_HOSE_LENGTH,
+  spawnFlyingLog,
+  worldSim,
+} from '../engine/worldSim';
 import { useGameStore } from '../store/gameStore';
 
 const MAX_SHOULDER_VISUAL = 40;
@@ -47,6 +67,8 @@ const _lookTarget = new THREE.Vector3();
 const _camForward = new THREE.Vector3();
 const _camRight = new THREE.Vector3();
 const _camUp = new THREE.Vector3();
+const _truckPort = new THREE.Vector3();
+const _harvPort = new THREE.Vector3();
 const _nearbyBuf: number[] = [];
 
 function normalizeAngleDiff(a: number, b: number): number {
@@ -61,8 +83,11 @@ export function PlayerCharacter() {
   const forest = useMemo(() => getForestData(), []);
   const assets = useMemo(() => getTreeAssets(), []);
 
-  // Only subscribe to toolTier (changes rarely on upgrade purchase) to render the active 3D tool mesh
+  // Only subscribe to low-frequency hand item state to swap the active 3D held model
   const toolTier = useGameStore((s) => s.toolTier);
+  const activeHotbarSlot = useGameStore((s) => s.activeHotbarSlot);
+  const pumpNozzleState = useGameStore((s) => s.pumpNozzleState);
+  const hasJerrycanFuel = useGameStore((s) => s.jerrycans > 0 && s.jerrycanFuel > 0.05);
 
   // Scene graph refs (mutated in useFrame, zero useState)
   const playerGroupRef = useRef<THREE.Group>(null);
@@ -94,6 +119,11 @@ export function PlayerCharacter() {
   const lastNearKioskRef = useRef(false);
   const lastNearHarvesterRef = useRef(false);
   const lastNearTruckRef = useRef(false);
+  const lastInFuelZoneRef = useRef(false);
+  const lastFuelPromptRef = useRef<string | null>(null);
+  const pourTiltRef = useRef(0);
+  const pourTickRef = useRef(0);
+  const lastWheelSwitchMsRef = useRef(0);
   const toolHeatRef = useRef(0);
   const toolOverheatedRef = useRef(false);
   const lastSyncedHeatRef = useRef(-1);
@@ -333,16 +363,35 @@ export function PlayerCharacter() {
         return;
       }
 
-      if (e.code === 'KeyF' && !e.repeat && state.nearHarvester && state.harvesterLevel > 0) {
-        clearInputs();
-        state.setInHarvester(true);
-        return;
-      }
-
-      if (e.code === 'KeyF' && !e.repeat && state.nearTruck && state.truckLevel > 0) {
-        clearInputs();
-        state.setInTruck(true);
-        return;
+      if (e.code === 'KeyF' && !e.repeat) {
+        const canHarv = state.nearHarvester && state.harvesterLevel > 0;
+        const canTruck = state.nearTruck && state.truckLevel > 0;
+        if (canHarv && canTruck) {
+          // Board whichever vehicle is physically closer
+          const dh =
+            (worldSim.playerPos.x - worldSim.harvesterPos.x) ** 2 +
+            (worldSim.playerPos.z - worldSim.harvesterPos.z) ** 2;
+          const dt =
+            (worldSim.playerPos.x - worldSim.truckPos.x) ** 2 +
+            (worldSim.playerPos.z - worldSim.truckPos.z) ** 2;
+          e.stopImmediatePropagation();
+          clearInputs();
+          if (dt <= dh) state.setInTruck(true);
+          else state.setInHarvester(true);
+          return;
+        }
+        if (canTruck) {
+          e.stopImmediatePropagation();
+          clearInputs();
+          state.setInTruck(true);
+          return;
+        }
+        if (canHarv) {
+          e.stopImmediatePropagation();
+          clearInputs();
+          state.setInHarvester(true);
+          return;
+        }
       }
 
       if (e.code === 'KeyV' && !e.repeat) {
@@ -360,7 +409,73 @@ export function PlayerCharacter() {
         return;
       }
 
+      if (e.code === 'Digit1' && !e.repeat) {
+        if (state.pumpNozzleState !== 'held') {
+          state.setActiveHotbarSlot(1);
+        }
+        return;
+      }
+
+      if (e.code === 'Digit2' && !e.repeat) {
+        if (state.pumpNozzleState !== 'held') {
+          state.setActiveHotbarSlot(2);
+        }
+        return;
+      }
+
       if (e.code === 'KeyE' && !e.repeat) {
+        const fuelStationUnlocked = state.harvesterLevel > 0 || state.truckLevel > 0;
+        const px = worldSim.playerPos.x;
+        const pz = worldSim.playerPos.z;
+
+        if (fuelStationUnlocked) {
+          const dispDist = Math.hypot(px - HOSE_HOLSTER_POS.x, pz - HOSE_HOLSTER_POS.z);
+
+          if (state.pumpNozzleState === 'holstered' && dispDist <= 3.1) {
+            state.setPumpNozzleState('held');
+            return;
+          }
+
+          if (state.pumpNozzleState === 'held') {
+            if (state.truckLevel > 0) {
+              getTruckFuelPortWorld(_truckPort);
+              const dTruck = Math.hypot(px - _truckPort.x, pz - _truckPort.z);
+              if (dTruck <= 2.9 && _truckPort.distanceTo(HOSE_ANCHOR_POS) <= MAX_HOSE_LENGTH) {
+                state.setPumpNozzleState('inserted_truck');
+                return;
+              }
+            }
+            if (state.harvesterLevel > 0) {
+              getHarvesterFuelPortWorld(_harvPort);
+              const dHarv = Math.hypot(px - _harvPort.x, pz - _harvPort.z);
+              if (dHarv <= 2.9 && _harvPort.distanceTo(HOSE_ANCHOR_POS) <= MAX_HOSE_LENGTH) {
+                state.setPumpNozzleState('inserted_harvester');
+                return;
+              }
+            }
+            if (dispDist <= 3.2) {
+              state.setPumpNozzleState('holstered');
+              return;
+            }
+          }
+
+          if (state.pumpNozzleState === 'inserted_truck' && state.truckLevel > 0) {
+            getTruckFuelPortWorld(_truckPort);
+            if (Math.hypot(px - _truckPort.x, pz - _truckPort.z) <= 3.2) {
+              state.setPumpNozzleState('held');
+              return;
+            }
+          }
+
+          if (state.pumpNozzleState === 'inserted_harvester' && state.harvesterLevel > 0) {
+            getHarvesterFuelPortWorld(_harvPort);
+            if (Math.hypot(px - _harvPort.x, pz - _harvPort.z) <= 3.2) {
+              state.setPumpNozzleState('held');
+              return;
+            }
+          }
+        }
+
         if (state.nearUpgradeKiosk) {
           clearInputs();
           state.setUpgradeModalOpen(true);
@@ -429,9 +544,26 @@ export function PlayerCharacter() {
 
     const onWheel = (e: WheelEvent) => {
       const state = useGameStore.getState();
-      if (state.settingsOpen || state.upgradeModalOpen || state.legalModalOpen) return;
-      if (state.cameraMode !== 'third') return;
-      camDistRef.current = Math.max(5.5, Math.min(24.0, camDistRef.current + e.deltaY * 0.008));
+      if (
+        state.settingsOpen ||
+        state.upgradeModalOpen ||
+        state.legalModalOpen ||
+        state.inHarvester ||
+        state.inTruck
+      ) {
+        return;
+      }
+      if (state.cameraMode === 'third' && (e.altKey || e.ctrlKey)) {
+        camDistRef.current = Math.max(5.5, Math.min(24.0, camDistRef.current + e.deltaY * 0.008));
+        return;
+      }
+      if (state.pumpNozzleState !== 'held' && Math.abs(e.deltaY) > 2) {
+        const now = performance.now();
+        if (now - lastWheelSwitchMsRef.current > 140) {
+          lastWheelSwitchMsRef.current = now;
+          state.setActiveHotbarSlot(state.activeHotbarSlot === 1 ? 2 : 1);
+        }
+      }
     };
 
     const onContextMenu = (e: MouseEvent) => {
@@ -508,7 +640,9 @@ export function PlayerCharacter() {
     // 1. Q / E horizontal orbit in 3rd person
     if (!isFirstPerson && !modalOpen) {
       if (keys.has('KeyQ')) camYawRef.current += dt * 1.9;
-      if (keys.has('KeyE') && !store.nearUpgradeKiosk) camYawRef.current -= dt * 1.9;
+      if (keys.has('KeyE') && !store.nearUpgradeKiosk && !store.fuelInteractionPrompt) {
+        camYawRef.current -= dt * 1.9;
+      }
     }
 
     // 2. Movement input scaled by live Speed Upgrade multiplier
@@ -561,26 +695,179 @@ export function PlayerCharacter() {
       store.setNearUpgradeKiosk(nearKiosk);
     }
 
-    // Parked Harvester proximity check
-    const harvDistSq = worldSim.harvesterSpawned
-      ? (worldSim.playerPos.x - worldSim.harvesterPos.x) ** 2 +
-        (worldSim.playerPos.z - worldSim.harvesterPos.z) ** 2
-      : Infinity;
-    const nearHarv = harvDistSq <= 5.4 * 5.4;
+    // Parked Harvester proximity check (uses store.harvesterLevel directly for zero timing lag)
+    const harvDistSq =
+      store.harvesterLevel > 0
+        ? (worldSim.playerPos.x - worldSim.harvesterPos.x) ** 2 +
+          (worldSim.playerPos.z - worldSim.harvesterPos.z) ** 2
+        : Infinity;
+    const nearHarv = harvDistSq <= 5.8 * 5.8;
     if (nearHarv !== lastNearHarvesterRef.current) {
       lastNearHarvesterRef.current = nearHarv;
       store.setNearHarvester(nearHarv);
     }
 
-    // Parked Truck proximity check
-    const truckDistSq = worldSim.truckSpawned
-      ? (worldSim.playerPos.x - worldSim.truckPos.x) ** 2 +
-        (worldSim.playerPos.z - worldSim.truckPos.z) ** 2
-      : Infinity;
-    const nearTruckNow = truckDistSq <= 5.4 * 5.4;
+    // Parked Truck proximity check (uses store.truckLevel directly for zero timing lag)
+    const truckDistSq =
+      store.truckLevel > 0
+        ? (worldSim.playerPos.x - worldSim.truckPos.x) ** 2 +
+          (worldSim.playerPos.z - worldSim.truckPos.z) ** 2
+        : Infinity;
+    const nearTruckNow = truckDistSq <= 5.8 * 5.8;
     if (nearTruckNow !== lastNearTruckRef.current) {
       lastNearTruckRef.current = nearTruckNow;
       store.setNearTruck(nearTruckNow);
+    }
+
+    // Fuel Station on-foot proximity, hose tether limit, jerrycan pouring & contextual E prompt
+    const fuelStationUnlocked = store.harvesterLevel > 0 || store.truckLevel > 0;
+    const inFuelBayOnFoot =
+      fuelStationUnlocked &&
+      Math.abs(worldSim.playerPos.x - FUEL_STATION_X) <= FUEL_ZONE_HALF_W + 1.2 &&
+      Math.abs(worldSim.playerPos.z - FUEL_STATION_Z) <= FUEL_ZONE_HALF_D + 1.2;
+    if (inFuelBayOnFoot !== lastInFuelZoneRef.current) {
+      lastInFuelZoneRef.current = inFuelBayOnFoot;
+      store.setInFuelZone(inFuelBayOnFoot);
+    }
+
+    const pxNow = worldSim.playerPos.x;
+    const pzNow = worldSim.playerPos.z;
+    const dispDist = Math.hypot(pxNow - HOSE_HOLSTER_POS.x, pzNow - HOSE_HOLSTER_POS.z);
+
+    if (store.pumpNozzleState === 'held') {
+      const hoseDist = Math.hypot(pxNow - HOSE_ANCHOR_POS.x, pzNow - HOSE_ANCHOR_POS.z);
+      if (hoseDist > MAX_HOSE_LENGTH) {
+        store.setPumpNozzleState('holstered');
+        store.triggerFuelNotice('Tubo al limite — pistola riagganciata alla colonnina');
+      }
+    }
+
+    let nearFuelTarget: 'truck' | 'harvester' | null = null;
+    let nearFuelTargetDist = Infinity;
+    if (store.truckLevel > 0) {
+      getTruckFuelPortWorld(_truckPort);
+      const d = Math.hypot(pxNow - _truckPort.x, pzNow - _truckPort.z);
+      if (d <= 3.1 && d < nearFuelTargetDist) {
+        nearFuelTargetDist = d;
+        nearFuelTarget = 'truck';
+      }
+    }
+    if (store.harvesterLevel > 0) {
+      getHarvesterFuelPortWorld(_harvPort);
+      const d = Math.hypot(pxNow - _harvPort.x, pzNow - _harvPort.z);
+      if (d <= 3.1 && d < nearFuelTargetDist) {
+        nearFuelTargetDist = d;
+        nearFuelTarget = 'harvester';
+      }
+    }
+
+    // Contextual Fuel Interaction Prompt (syncs to store ONLY when string changes)
+    let nextFuelPrompt: string | null = null;
+    const holdingNozzle = store.pumpNozzleState === 'held';
+    const holdingJerrycan = !holdingNozzle && store.activeHotbarSlot === 2;
+
+    if (fuelStationUnlocked) {
+      if (store.pumpNozzleState === 'holstered' && dispDist <= 3.1) {
+        nextFuelPrompt = 'Premi E per prendere la pistola della pompa';
+      } else if (holdingNozzle) {
+        if (
+          nearFuelTarget === 'truck' &&
+          nearFuelTargetDist <= 2.9 &&
+          _truckPort.distanceTo(HOSE_ANCHOR_POS) <= MAX_HOSE_LENGTH
+        ) {
+          nextFuelPrompt = 'Premi E per inserire la pompa nel serbatoio (Camion)';
+        } else if (
+          nearFuelTarget === 'harvester' &&
+          nearFuelTargetDist <= 2.9 &&
+          _harvPort.distanceTo(HOSE_ANCHOR_POS) <= MAX_HOSE_LENGTH
+        ) {
+          nextFuelPrompt = "Premi E per inserire la pompa nel serbatoio (Harvester)";
+        } else if (dispDist <= 3.2) {
+          nextFuelPrompt = 'Premi E per riagganciare la pistola alla colonnina';
+        }
+      } else if (
+        store.pumpNozzleState === 'inserted_truck' &&
+        nearFuelTarget === 'truck' &&
+        nearFuelTargetDist <= 3.2
+      ) {
+        nextFuelPrompt = 'Premi E per estrarre la pistola dal serbatoio (Camion)';
+      } else if (
+        store.pumpNozzleState === 'inserted_harvester' &&
+        nearFuelTarget === 'harvester' &&
+        nearFuelTargetDist <= 3.2
+      ) {
+        nextFuelPrompt = "Premi E per estrarre la pistola dal serbatoio (Harvester)";
+      }
+    }
+
+    // Jerrycan pouring prompt & gradual pouring logic
+    let isPouringNow = false;
+    if (holdingJerrycan && nearFuelTarget !== null) {
+      const hasFuelInCan = store.jerrycans > 0 && store.jerrycanFuel > 0.05;
+      const targetFull =
+        nearFuelTarget === 'truck'
+          ? store.truckFuel >= getTruckSpec(store.truckLevel).maxFuel - 0.1
+          : store.harvesterFuel >= HARVESTER_MAX_FUEL - 0.1;
+
+      if (!hasFuelInCan) {
+        if (!nextFuelPrompt) {
+          nextFuelPrompt = 'Nessuna tanica piena — acquistane una alla Stazione Carburante';
+        }
+      } else if (targetFull) {
+        if (!nextFuelPrompt) {
+          nextFuelPrompt =
+            nearFuelTarget === 'truck'
+              ? 'Serbatoio Camion già al 100%'
+              : 'Serbatoio Harvester già al 100%';
+        }
+      } else {
+        if (!nextFuelPrompt) {
+          nextFuelPrompt =
+            nearFuelTarget === 'truck'
+              ? 'Tieni Click Sx per versare carburante nel Camion'
+              : "Tieni Click Sx per versare carburante nell'Harvester";
+        }
+        if (mouseDownLeftRef.current && !modalOpen) {
+          isPouringNow = true;
+          const targetPort = nearFuelTarget === 'truck' ? _truckPort : _harvPort;
+          worldSim.pourTargetPos.copy(targetPort);
+
+          if (!isFirstPerson) {
+            worldSim.playerYaw = Math.atan2(
+              targetPort.x - worldSim.playerPos.x,
+              targetPort.z - worldSim.playerPos.z
+            );
+          }
+
+          pourTickRef.current -= dt;
+          if (pourTickRef.current <= 0) {
+            pourTickRef.current = 0.06;
+            const poured = store.pourJerrycanFuel(nearFuelTarget, 0.5);
+            if (!poured) {
+              isPouringNow = false;
+              audioEngine.playNozzleClick();
+              store.triggerFuelNotice('Serbatoio pieno al 100%!');
+            }
+          }
+        }
+      }
+    }
+
+    worldSim.pouringJerrycan = isPouringNow;
+    if (isPouringNow) {
+      audioEngine.updateFuelPourAudio(true, 'jerrycan', state.clock.elapsedTime);
+    } else if (
+      store.pumpNozzleState !== 'inserted_truck' &&
+      store.pumpNozzleState !== 'inserted_harvester'
+    ) {
+      audioEngine.updateFuelPourAudio(false, 'jerrycan', state.clock.elapsedTime);
+    }
+
+    pourTiltRef.current += ((isPouringNow ? 1 : 0) - pourTiltRef.current) * Math.min(1, dt * 10);
+
+    if (nextFuelPrompt !== lastFuelPromptRef.current) {
+      lastFuelPromptRef.current = nextFuelPrompt;
+      store.setFuelInteractionPrompt(nextFuelPrompt);
     }
 
     // Query nearby choppable targets (Alive trees + Stumps in Disboscamento Totale mode)
@@ -661,7 +948,8 @@ export function PlayerCharacter() {
     const swingDecay = tool.isChainsaw ? 3.4 : 1.0 / Math.max(0.35, tool.cooldown * 0.92);
     swingAnimRef.current = Math.max(0, swingAnimRef.current - dt * swingDecay);
 
-    const wantsChop = (mouseDownLeftRef.current || keys.has('KeyF')) && !modalOpen;
+    const canUseCuttingTool = !holdingNozzle && store.activeHotbarSlot === 1;
+    const wantsChop = canUseCuttingTool && (mouseDownLeftRef.current || keys.has('KeyF')) && !modalOpen;
 
     // Passive thermal cooling for chainsaws vs arm stamina recovery for axes
     if (tool.isChainsaw) {
@@ -685,7 +973,7 @@ export function PlayerCharacter() {
 
     // Continuous 2-stroke chainsaw audio modulation (idle / rev / loaded / overheated)
     audioEngine.updateChainsawAudio(
-      tool.isChainsaw && !modalOpen,
+      canUseCuttingTool && tool.isChainsaw && !modalOpen,
       wantsChop && !toolOverheatedRef.current,
       wantsChop && bestIdx >= 0 && !toolOverheatedRef.current,
       toolOverheatedRef.current,
@@ -834,7 +1122,12 @@ export function PlayerCharacter() {
     if (rightLegRef.current) rightLegRef.current.rotation.x = -stride * legAmp;
     if (leftArmRef.current) leftArmRef.current.rotation.x = -stride * legAmp * 0.8;
     if (rightArmRef.current) {
-      if (tool.isChainsaw) {
+      if (holdingNozzle) {
+        rightArmRef.current.rotation.x = -0.68 + stride * legAmp * 0.22;
+      } else if (holdingJerrycan) {
+        rightArmRef.current.rotation.x =
+          -0.28 - pourTiltRef.current * 0.92 + stride * legAmp * 0.35 * (1 - pourTiltRef.current);
+      } else if (tool.isChainsaw) {
         rightArmRef.current.rotation.x = wantsChop
           ? -0.95 + chainsawVib * 2.5
           : -0.45 + stride * legAmp * 0.35;
@@ -846,7 +1139,29 @@ export function PlayerCharacter() {
       }
     }
     if (handToolRef.current) {
-      handToolRef.current.position.x = chainsawVib * 0.6;
+      handToolRef.current.position.x = canUseCuttingTool ? chainsawVib * 0.6 : 0;
+      handToolRef.current.rotation.x = holdingJerrycan ? pourTiltRef.current * 0.52 : 0;
+    }
+
+    // Keep live world coordinates of nozzle swivel & jerrycan spout updated for 3D hose & fuel drops
+    const sinPY = Math.sin(worldSim.playerYaw);
+    const cosPY = Math.cos(worldSim.playerYaw);
+    if (!isFirstPerson) {
+      if (holdingNozzle) {
+        // Right hand extended forward holding nozzle swivel
+        worldSim.nozzleHandPos.set(
+          worldSim.playerPos.x + cosPY * 0.37 + sinPY * 0.32,
+          worldSim.playerPos.y + 0.96,
+          worldSim.playerPos.z - sinPY * 0.37 + cosPY * 0.32
+        );
+      }
+      if (isPouringNow) {
+        worldSim.pourOriginPos.set(
+          worldSim.playerPos.x + cosPY * 0.34 + sinPY * 0.64,
+          worldSim.playerPos.y + 1.24,
+          worldSim.playerPos.z - sinPY * 0.34 + cosPY * 0.64
+        );
+      }
     }
 
     // Dynamic Shoulder Log Stack (supports 1..40 logs cleanly in compact multi-column rows!)
@@ -903,17 +1218,39 @@ export function PlayerCharacter() {
         _camRight.set(1, 0, 0).applyQuaternion(camera.quaternion);
         _camUp.set(0, 1, 0).applyQuaternion(camera.quaternion);
 
-        const bobX = stride * 0.02 + chainsawVib * 0.35;
-        const bobY = Math.abs(stride) * 0.022 + chainsawVib * 0.45;
+        const bobX = stride * 0.02 + (canUseCuttingTool ? chainsawVib * 0.35 : 0);
+        const bobY = Math.abs(stride) * 0.022 + (canUseCuttingTool ? chainsawVib * 0.45 : 0);
+        const fpFwd = holdingNozzle ? 0.56 : holdingJerrycan ? 0.62 : tool.isChainsaw ? 0.68 : 0.72;
         fpToolGroupRef.current.position
           .copy(camera.position)
-          .addScaledVector(_camForward, tool.isChainsaw ? 0.68 : 0.72)
-          .addScaledVector(_camRight, 0.34 + bobX)
-          .addScaledVector(_camUp, -0.28 - bobY);
+          .addScaledVector(_camForward, fpFwd)
+          .addScaledVector(_camRight, 0.34 + bobX - pourTiltRef.current * 0.12)
+          .addScaledVector(_camUp, -0.28 - bobY + pourTiltRef.current * 0.06);
         fpToolGroupRef.current.quaternion.copy(camera.quaternion);
 
+        if (holdingNozzle) {
+          worldSim.nozzleHandPos
+            .copy(fpToolGroupRef.current.position)
+            .addScaledVector(_camUp, -0.14)
+            .addScaledVector(_camForward, -0.06);
+        }
+        if (isPouringNow) {
+          worldSim.pourOriginPos
+            .copy(fpToolGroupRef.current.position)
+            .addScaledVector(_camForward, 0.24)
+            .addScaledVector(_camUp, -0.02);
+        }
+
         if (fpToolSwingRef.current) {
-          if (tool.isChainsaw) {
+          if (holdingNozzle) {
+            fpToolSwingRef.current.rotation.set(0.08, 0.1, 0);
+          } else if (holdingJerrycan) {
+            fpToolSwingRef.current.rotation.set(
+              -pourTiltRef.current * 0.85,
+              0.22 - pourTiltRef.current * 0.25,
+              pourTiltRef.current * 0.38
+            );
+          } else if (tool.isChainsaw) {
             fpToolSwingRef.current.rotation.set(
               wantsChop ? -0.15 + chainsawVib : 0.05,
               wantsChop ? 0.08 : 0.16,
@@ -962,6 +1299,9 @@ export function PlayerCharacter() {
   });
 
   const isChainsaw = toolTier >= 3;
+  const holdingPumpNozzle = pumpNozzleState === 'held';
+  const holdingJerrycanModel = !holdingPumpNozzle && activeHotbarSlot === 2 && hasJerrycanFuel;
+  const holdingCuttingTool = !holdingPumpNozzle && activeHotbarSlot === 1;
 
   return (
     <>
@@ -1125,23 +1465,35 @@ export function PlayerCharacter() {
             </mesh>
 
             <group ref={handToolRef}>
-              {!isChainsaw ? (
-                <group
-                  position={[0, -0.54, 0.24]}
-                  rotation={[Math.PI * 0.42, -Math.PI * 0.5, 0]}
-                  scale={0.48}
-                >
-                  <AxeModel tier={toolTier === 2 ? 2 : 1} />
+              {holdingPumpNozzle ? (
+                <group position={[0, -0.52, 0.16]} rotation={[0.15, 0, 0]} scale={0.95}>
+                  <FuelNozzleModel />
                 </group>
-              ) : (
-                <group
-                  position={[0, -0.52, 0.34]}
-                  rotation={[0, -Math.PI * 0.5, 0]}
-                  scale={0.56}
-                >
-                  <ChainsawModel tier={(toolTier === 3 ? 3 : toolTier === 4 ? 4 : 5) as 3 | 4 | 5} />
+              ) : holdingJerrycanModel ? (
+                <group position={[0, -0.56, 0.14]} rotation={[0.08, 0, 0]} scale={0.85}>
+                  <JerrycanModel />
                 </group>
-              )}
+              ) : holdingCuttingTool ? (
+                !isChainsaw ? (
+                  <group
+                    position={[0, -0.54, 0.24]}
+                    rotation={[Math.PI * 0.42, -Math.PI * 0.5, 0]}
+                    scale={0.48}
+                  >
+                    <AxeModel tier={toolTier === 2 ? 2 : 1} />
+                  </group>
+                ) : (
+                  <group
+                    position={[0, -0.52, 0.34]}
+                    rotation={[0, -Math.PI * 0.5, 0]}
+                    scale={0.56}
+                  >
+                    <ChainsawModel
+                      tier={(toolTier === 3 ? 3 : toolTier === 4 ? 4 : 5) as 3 | 4 | 5}
+                    />
+                  </group>
+                )
+              ) : null}
             </group>
           </group>
         </group>
@@ -1155,18 +1507,28 @@ export function PlayerCharacter() {
         />
       </group>
 
-      {/* 1st-Person Viewmodel (Evolved Axe or Chainsaw) */}
+      {/* 1st-Person Viewmodel (Evolved Axe/Chainsaw, Portable Jerrycan, or Fuel Pump Nozzle) */}
       <group ref={fpToolGroupRef} visible={false}>
         <group ref={fpToolSwingRef}>
-          {!isChainsaw ? (
-            <group position={[0, 0.06, 0]} rotation={[0, Math.PI * 0.5, 0]} scale={0.36}>
-              <AxeModel tier={toolTier === 2 ? 2 : 1} />
+          {holdingPumpNozzle ? (
+            <group position={[0, -0.02, -0.02]} rotation={[0.12, Math.PI, 0]} scale={0.88}>
+              <FuelNozzleModel />
             </group>
-          ) : (
-            <group position={[0, 0.0, -0.05]} rotation={[0, Math.PI * 0.5, 0]} scale={0.38}>
-              <ChainsawModel tier={(toolTier === 3 ? 3 : toolTier === 4 ? 4 : 5) as 3 | 4 | 5} />
+          ) : holdingJerrycanModel ? (
+            <group position={[0, -0.04, 0.02]} rotation={[0.1, Math.PI, 0]} scale={0.68}>
+              <JerrycanModel />
             </group>
-          )}
+          ) : holdingCuttingTool ? (
+            !isChainsaw ? (
+              <group position={[0, 0.06, 0]} rotation={[0, Math.PI * 0.5, 0]} scale={0.36}>
+                <AxeModel tier={toolTier === 2 ? 2 : 1} />
+              </group>
+            ) : (
+              <group position={[0, 0.0, -0.05]} rotation={[0, Math.PI * 0.5, 0]} scale={0.38}>
+                <ChainsawModel tier={(toolTier === 3 ? 3 : toolTier === 4 ? 4 : 5) as 3 | 4 | 5} />
+              </group>
+            )
+          ) : null}
         </group>
       </group>
     </>

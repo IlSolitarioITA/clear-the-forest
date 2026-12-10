@@ -188,8 +188,9 @@ export function resolvePlayerCollisions(
       resolveCircleCylinder(pos, playerRadius, c.x, c.z, c.radius);
     }
 
-    // 2b. Fuel Station collider: fenced construction site when locked, compact pump island when operational
-    if (!worldSim.harvesterSpawned) {
+    // 2b. Fuel Station collider: fenced construction site when no vehicle owned, compact pump island when operational
+    const fuelStationOperational = worldSim.harvesterSpawned || worldSim.truckSpawned;
+    if (!fuelStationOperational) {
       resolveCircleBox(pos, playerRadius, {
         id: 'fuel-station-construction',
         cx: FUEL_STATION_X,
@@ -207,7 +208,10 @@ export function resolvePlayerCollisions(
         hz: 1.45,
         rotY: 0,
       });
-      // Parked Forest Harvester solid OBB collider
+    }
+
+    // Parked Forest Harvester solid OBB collider
+    if (worldSim.harvesterSpawned) {
       resolveCircleBox(pos, playerRadius, {
         id: 'harvester-parked',
         cx: worldSim.harvesterPos.x,
