@@ -2,6 +2,7 @@ import { WorldScene } from './scene/WorldScene';
 import { GameHUD } from './ui/GameHUD';
 import { GraphicsSettingsModal } from './ui/GraphicsSettingsModal';
 import { UpgradeModal } from './ui/UpgradeModal';
+import { LegalModal } from './ui/LegalModal';
 
 export function App() {
   return (
@@ -10,6 +11,7 @@ export function App() {
       <GameHUD />
       <UpgradeModal />
       <GraphicsSettingsModal />
+      <LegalModal />
     </main>
   );
 }

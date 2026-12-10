@@ -3,6 +3,7 @@ import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { getTreeAssets } from '../assets/treeGeometries';
 import { SPECIES_CONFIG, TreeSpecies } from '../config/constants';
+import { audioEngine } from '../engine/audioEngine';
 import { getTerrainHeight } from '../engine/terrainMath';
 import {
   MAX_FALLING_TREES,
@@ -125,6 +126,7 @@ export function FallingAndLogs() {
             const cz = slot.z + slot.fallDirZ * crownDist;
             const cy = getTerrainHeight(cx, cz) + 1.2;
             spawnLeafBurst(sp, cx, cy, cz, sp === TreeSpecies.Redwood ? 24 : 14, 3.0);
+            audioEngine.playTreeFallThud(sp === TreeSpecies.Redwood);
           }
           slot.bounces += 1;
           slot.fallVel = -Math.abs(slot.fallVel) * (slot.bounces === 1 ? 0.34 : 0.14);

@@ -3,6 +3,7 @@ import { useFrame, useThree } from '@react-three/fiber';
 import { Sky } from '@react-three/drei';
 import * as THREE from 'three';
 import { SHADOW_FRUSTUM_HALF, SHADOW_MAP_SIZES } from '../config/constants';
+import { audioEngine } from '../engine/audioEngine';
 import { worldSim } from '../engine/worldSim';
 import { useGameStore } from '../store/gameStore';
 
@@ -35,7 +36,8 @@ export function SceneLighting() {
     _lightUp.crossVectors(SUN_DIRECTION, _lightRight).normalize();
   }, []);
 
-  useFrame(() => {
+  useFrame((state) => {
+    audioEngine.updateWind(state.clock.elapsedTime);
     const light = dirLightRef.current;
     if (!light) return;
 

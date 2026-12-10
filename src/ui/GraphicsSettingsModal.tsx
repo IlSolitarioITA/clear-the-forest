@@ -1,4 +1,16 @@
-import { Gauge, Monitor, X } from 'lucide-react';
+import { useRef, useState } from 'react';
+import {
+  Download,
+  Gauge,
+  Monitor,
+  RotateCcw,
+  Save,
+  ShieldCheck,
+  Upload,
+  Volume2,
+  VolumeX,
+  X,
+} from 'lucide-react';
 import { type ShadowQuality } from '../config/constants';
 import { useGameStore } from '../store/gameStore';
 
@@ -19,30 +31,80 @@ const SHADOW_OPTIONS: Array<{ value: ShadowQuality; label: string }> = [
 export function GraphicsSettingsModal() {
   const settingsOpen = useGameStore((s) => s.settingsOpen);
   const setSettingsOpen = useGameStore((s) => s.setSettingsOpen);
+  const setLegalModalOpen = useGameStore((s) => s.setLegalModalOpen);
   const graphics = useGameStore((s) => s.graphics);
   const updateGraphics = useGameStore((s) => s.updateGraphics);
+  const audioVolume = useGameStore((s) => s.audioVolume);
+  const audioMuted = useGameStore((s) => s.audioMuted);
+  const setAudioVolume = useGameStore((s) => s.setAudioVolume);
+  const toggleAudioMuted = useGameStore((s) => s.toggleAudioMuted);
+  const saveGame = useGameStore((s) => s.saveGame);
+  const exportSave = useGameStore((s) => s.exportSave);
+  const importSaveJson = useGameStore((s) => s.importSaveJson);
+  const resetGame = useGameStore((s) => s.resetGame);
   const fps = useGameStore((s) => s.fps);
+
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [resetStep, setResetStep] = useState<0 | 1 | 2>(0);
+  const [savedFlag, setSavedFlag] = useState(false);
+  const [importError, setImportError] = useState<string | null>(null);
 
   if (!settingsOpen) return null;
 
+  const closeModal = () => {
+    setResetStep(0);
+    setImportError(null);
+    setSettingsOpen(false);
+  };
+
+  const handleSave = () => {
+    if (saveGame()) {
+      setSavedFlag(true);
+      window.setTimeout(() => setSavedFlag(false), 1500);
+    }
+  };
+
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      const text = typeof reader.result === 'string' ? reader.result : '';
+      const res = importSaveJson(text);
+      if (!res.ok) {
+        setImportError(res.error ?? 'File di salvataggio non valido.');
+      }
+    };
+    reader.onerror = () => setImportError('Errore di lettura del file selezionato.');
+    reader.readAsText(file);
+  };
+
   return (
-    <div className="fixed inset-0 z-30 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
-      <div className="w-full max-w-md rounded-2xl border border-white/15 bg-slate-900/95 p-6 text-white shadow-2xl">
+    <div
+      onClick={closeModal}
+      className="fixed inset-0 z-30 flex items-center justify-center bg-slate-950/65 p-4 backdrop-blur-sm"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="max-h-[92vh] w-full max-w-md overflow-y-auto rounded-2xl border border-white/15 bg-slate-900/95 p-6 text-white shadow-2xl"
+      >
         {/* Header */}
         <div className="mb-5 flex items-center justify-between border-b border-white/10 pb-4">
           <div className="flex items-center gap-2.5">
             <Monitor className="h-5 w-5 text-emerald-400" />
-            <h2 className="text-lg font-bold tracking-tight">Impostazioni Grafiche PC</h2>
+            <h2 className="text-lg font-bold tracking-tight">Impostazioni PC &amp; Dati</h2>
           </div>
 
           <div className="flex items-center gap-3">
-            <div className="flex items-center gap-1.5 rounded-lg bg-slate-800 px-2.5 py-1 text-xs font-mono font-bold text-emerald-400">
+            <div className="flex items-center gap-1.5 rounded-lg bg-slate-800 px-2.5 py-1 font-mono text-xs font-bold text-emerald-400">
               <Gauge className="h-3.5 w-3.5 text-sky-400" />
               {fps} FPS
             </div>
             <button
               type="button"
-              onClick={() => setSettingsOpen(false)}
+              onClick={closeModal}
               className="cursor-pointer rounded-lg p-1.5 text-slate-400 transition hover:bg-white/10 hover:text-white"
               aria-label="Chiudi"
             >
@@ -51,7 +113,7 @@ export function GraphicsSettingsModal() {
           </div>
         </div>
 
-        <div className="space-y-5">
+        <div className="space-y-4">
           {/* Render Scale */}
           <div>
             <div className="mb-2 flex items-center justify-between text-sm">
@@ -82,7 +144,7 @@ export function GraphicsSettingsModal() {
           <div>
             <div className="mb-2 flex items-center justify-between text-sm">
               <span className="font-medium text-slate-200">Qualità Ombre (±48m Dinamiche)</span>
-              <span className="font-mono text-xs text-emerald-400 uppercase">
+              <span className="font-mono text-xs uppercase text-emerald-400">
                 {graphics.shadowQuality}
               </span>
             </div>
@@ -109,7 +171,7 @@ export function GraphicsSettingsModal() {
             <div>
               <div className="text-sm font-medium text-slate-100">Ambient Occlusion (N8AO)</div>
               <div className="text-xs text-slate-400">
-                Ombreggiatura di contatto ad alta fedeltà su alberi e segheria
+                Ombreggiatura di contatto su alberi, segheria e Harvester
               </div>
             </div>
             <button
@@ -144,19 +206,161 @@ export function GraphicsSettingsModal() {
               onChange={(e) => updateGraphics({ fogDistance: Number(e.target.value) })}
               className="h-2 w-full cursor-pointer appearance-none rounded-lg bg-slate-700 accent-emerald-400"
             />
-            <div className="mt-1 flex justify-between text-[11px] text-slate-400">
-              <span>180m (Fitta)</span>
-              <span>320m (Bilanciata)</span>
-              <span>520m (Orizzonte)</span>
+          </div>
+
+          {/* Audio Volume & Mute */}
+          <div className="rounded-xl border border-white/10 bg-slate-800/50 p-3.5">
+            <div className="mb-2 flex items-center justify-between text-sm">
+              <span className="font-medium text-slate-200">Volume Audio (Web Audio)</span>
+              <button
+                type="button"
+                onClick={toggleAudioMuted}
+                className="flex cursor-pointer items-center gap-1 rounded-md bg-slate-900 px-2 py-1 text-xs font-semibold text-slate-200 hover:bg-slate-700"
+              >
+                {audioMuted ? (
+                  <>
+                    <VolumeX className="h-3.5 w-3.5 text-rose-400" />
+                    Muto
+                  </>
+                ) : (
+                  <>
+                    <Volume2 className="h-3.5 w-3.5 text-emerald-400" />
+                    {Math.round(audioVolume * 100)}%
+                  </>
+                )}
+              </button>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={1}
+              step={0.05}
+              value={audioMuted ? 0 : audioVolume}
+              onChange={(e) => {
+                if (audioMuted) toggleAudioMuted();
+                setAudioVolume(Number(e.target.value));
+              }}
+              className="h-2 w-full cursor-pointer appearance-none rounded-lg bg-slate-700 accent-emerald-400"
+            />
+          </div>
+
+          {/* Local Save, Export/Import JSON & Double-Confirm Reset */}
+          <div className="space-y-2.5 rounded-xl border border-white/10 bg-slate-800/50 p-3.5">
+            <div className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+              Salvataggio Locale &amp; Backup (Auto-save 20s)
+            </div>
+
+            <div className="grid grid-cols-3 gap-2">
+              <button
+                type="button"
+                onClick={handleSave}
+                className="flex cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-emerald-500/20 px-2.5 py-2 text-xs font-bold text-emerald-300 ring-1 ring-emerald-400/35 transition hover:bg-emerald-500/30"
+              >
+                <Save className="h-3.5 w-3.5" />
+                {savedFlag ? 'Salvato!' : 'Salva Ora'}
+              </button>
+
+              <button
+                type="button"
+                onClick={exportSave}
+                className="flex cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-sky-500/20 px-2.5 py-2 text-xs font-bold text-sky-300 ring-1 ring-sky-400/35 transition hover:bg-sky-500/30"
+              >
+                <Download className="h-3.5 w-3.5" />
+                Esporta
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setImportError(null);
+                  fileInputRef.current?.click();
+                }}
+                className="flex cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-slate-700/80 px-2.5 py-2 text-xs font-bold text-slate-200 ring-1 ring-white/10 transition hover:bg-slate-700"
+              >
+                <Upload className="h-3.5 w-3.5" />
+                Importa
+              </button>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".json,application/json"
+                onChange={handleFileChange}
+                className="hidden"
+              />
+            </div>
+
+            {importError && (
+              <div className="rounded-lg border border-rose-400/40 bg-rose-950/70 px-3 py-1.5 text-xs text-rose-200">
+                {importError}
+              </div>
+            )}
+
+            {/* Double-Confirmation Reset */}
+            <div className="pt-1">
+              {resetStep === 0 && (
+                <button
+                  type="button"
+                  onClick={() => setResetStep(1)}
+                  className="flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-rose-500/15 px-3 py-2 text-xs font-bold text-rose-300 ring-1 ring-rose-400/30 transition hover:bg-rose-500/25"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  Nuova Partita / Azzera Salvataggio
+                </button>
+              )}
+              {resetStep === 1 && (
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setResetStep(0)}
+                    className="flex-1 cursor-pointer rounded-lg bg-slate-700 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-600"
+                  >
+                    Annulla
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setResetStep(2)}
+                    className="flex-1 cursor-pointer rounded-lg bg-amber-600 py-2 text-xs font-bold text-white hover:bg-amber-500"
+                  >
+                    Sei sicuro? (1/2)
+                  </button>
+                </div>
+              )}
+              {resetStep === 2 && (
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setResetStep(0)}
+                    className="flex-1 cursor-pointer rounded-lg bg-slate-700 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-600"
+                  >
+                    Annulla
+                  </button>
+                  <button
+                    type="button"
+                    onClick={resetGame}
+                    className="flex-1 cursor-pointer rounded-lg bg-rose-600 py-2 text-xs font-bold text-white hover:bg-rose-500"
+                  >
+                    Conferma Azzera Tutto (2/2)
+                  </button>
+                </div>
+              )}
             </div>
           </div>
         </div>
 
-        {/* Footer */}
-        <div className="mt-6 flex justify-end border-t border-white/10 pt-4">
+        {/* Footer with Privacy & GDPR button */}
+        <div className="mt-5 flex items-center justify-between border-t border-white/10 pt-4">
           <button
             type="button"
-            onClick={() => setSettingsOpen(false)}
+            onClick={() => setLegalModalOpen(true)}
+            className="flex cursor-pointer items-center gap-1.5 text-xs font-medium text-slate-400 transition hover:text-emerald-300"
+          >
+            <ShieldCheck className="h-4 w-4 text-emerald-400" />
+            Privacy, GDPR &amp; Note Legali
+          </button>
+
+          <button
+            type="button"
+            onClick={closeModal}
             className="cursor-pointer rounded-xl bg-emerald-500 px-5 py-2 text-sm font-bold text-slate-950 transition hover:bg-emerald-400 active:scale-[0.98]"
           >
             Applica e Chiudi

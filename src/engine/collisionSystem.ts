@@ -1,5 +1,6 @@
 import { HALF_WORLD, SPECIES_CONFIG, TreeSpecies } from '../config/constants';
 import { type ForestData, querySolidTreesInRadius } from './forestData';
+import { worldSim } from './worldSim';
 
 export interface BoxCollider {
   id: string;
@@ -179,6 +180,18 @@ export function resolvePlayerCollisions(
     for (let i = 0; i < STATIC_CYLINDER_COLLIDERS.length; i++) {
       const c = STATIC_CYLINDER_COLLIDERS[i];
       resolveCircleCylinder(pos, playerRadius, c.x, c.z, c.radius);
+    }
+
+    // 2b. Parked Forest Harvester solid OBB collider (when spawned in clearing)
+    if (worldSim.harvesterSpawned) {
+      resolveCircleBox(pos, playerRadius, {
+        id: 'harvester-parked',
+        cx: worldSim.harvesterPos.x,
+        cz: worldSim.harvesterPos.z,
+        hx: 1.55,
+        hz: 2.25,
+        rotY: worldSim.harvesterYaw,
+      });
     }
 
     // 3. Standing trees & 3D stumps

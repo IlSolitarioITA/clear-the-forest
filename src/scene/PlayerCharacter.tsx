@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
+import { AxeModel, ChainsawModel } from '../assets/toolAndMachineMeshes';
 import { getTreeAssets } from '../assets/treeGeometries';
 import {
   DROPOFF_CENTER_X,
@@ -11,6 +12,7 @@ import {
   TreeSpecies,
 } from '../config/constants';
 import { getSpeedMultiplier, getToolSpec } from '../config/upgrades';
+import { audioEngine } from '../engine/audioEngine';
 import { resolvePlayerCollisions } from '../engine/collisionSystem';
 import { damageTree, getForestData, queryTreesInRadius } from '../engine/forestData';
 import { getTerrainHeight } from '../engine/terrainMath';
@@ -82,6 +84,7 @@ export function PlayerCharacter() {
   const offloadTimerRef = useRef(0);
   const lastTargetKeyRef = useRef<string>('');
   const lastNearKioskRef = useRef(false);
+  const lastNearHarvesterRef = useRef(false);
 
   // Shared matte PBR materials for the stylized lumberjack & evolved tools
   const mats = useMemo(
@@ -258,7 +261,13 @@ export function PlayerCharacter() {
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
+      audioEngine.unlock();
       const state = useGameStore.getState();
+
+      if (e.code === 'KeyM' && !e.repeat) {
+        state.toggleAudioMuted();
+        return;
+      }
 
       if (e.code === 'Escape') {
         if (state.settingsOpen) {
@@ -267,6 +276,9 @@ export function PlayerCharacter() {
         } else if (state.upgradeModalOpen) {
           clearInputs();
           state.setUpgradeModalOpen(false);
+        } else if (state.legalModalOpen) {
+          clearInputs();
+          state.setLegalModalOpen(false);
         }
         return;
       }
@@ -277,7 +289,13 @@ export function PlayerCharacter() {
         return;
       }
 
-      if (state.settingsOpen || state.upgradeModalOpen) return;
+      if (state.settingsOpen || state.upgradeModalOpen || state.legalModalOpen || state.inHarvester) return;
+
+      if (e.code === 'KeyF' && !e.repeat && state.nearHarvester && state.harvesterLevel > 0) {
+        clearInputs();
+        state.setInHarvester(true);
+        return;
+      }
 
       if (e.code === 'KeyV' && !e.repeat) {
         const nextMode = state.cameraMode === 'third' ? 'first' : 'third';
@@ -311,8 +329,9 @@ export function PlayerCharacter() {
     };
 
     const onMouseDown = (e: MouseEvent) => {
+      audioEngine.unlock();
       const state = useGameStore.getState();
-      if (state.settingsOpen || state.upgradeModalOpen) return;
+      if (state.settingsOpen || state.upgradeModalOpen || state.legalModalOpen || state.inHarvester) return;
       if (e.target !== canvas) return;
 
       if (state.cameraMode === 'first' && document.pointerLockElement !== canvas) {
@@ -333,7 +352,7 @@ export function PlayerCharacter() {
 
     const onMouseMove = (e: MouseEvent) => {
       const state = useGameStore.getState();
-      if (state.settingsOpen || state.upgradeModalOpen) return;
+      if (state.settingsOpen || state.upgradeModalOpen || state.legalModalOpen) return;
 
       if (state.cameraMode === 'first') {
         if (document.pointerLockElement === canvas || mouseDownRightRef.current) {
@@ -354,7 +373,7 @@ export function PlayerCharacter() {
 
     const onWheel = (e: WheelEvent) => {
       const state = useGameStore.getState();
-      if (state.settingsOpen || state.upgradeModalOpen) return;
+      if (state.settingsOpen || state.upgradeModalOpen || state.legalModalOpen) return;
       if (state.cameraMode !== 'third') return;
       camDistRef.current = Math.max(5.5, Math.min(24.0, camDistRef.current + e.deltaY * 0.008));
     };
@@ -405,7 +424,19 @@ export function PlayerCharacter() {
     const dt = Math.min(rawDelta, 0.05);
     const store = useGameStore.getState();
     const keys = keysRef.current;
-    const modalOpen = store.settingsOpen || store.upgradeModalOpen;
+    const modalOpen = store.settingsOpen || store.upgradeModalOpen || store.legalModalOpen;
+
+    // If driving the Harvester, hide on-foot character & let ForestHarvester control camera/movement
+    if (store.inHarvester) {
+      keys.clear();
+      mouseDownLeftRef.current = false;
+      mouseDownRightRef.current = false;
+      if (bodyMeshGroupRef.current) bodyMeshGroupRef.current.visible = false;
+      if (fpToolGroupRef.current) fpToolGroupRef.current.visible = false;
+      if (shoulderLogsRef.current) shoulderLogsRef.current.visible = false;
+      return;
+    }
+    if (shoulderLogsRef.current) shoulderLogsRef.current.visible = true;
 
     if (modalOpen) {
       keys.clear();
@@ -466,6 +497,17 @@ export function PlayerCharacter() {
     if (nearKiosk !== lastNearKioskRef.current) {
       lastNearKioskRef.current = nearKiosk;
       store.setNearUpgradeKiosk(nearKiosk);
+    }
+
+    // Parked Harvester proximity check
+    const harvDistSq = worldSim.harvesterSpawned
+      ? (worldSim.playerPos.x - worldSim.harvesterPos.x) ** 2 +
+        (worldSim.playerPos.z - worldSim.harvesterPos.z) ** 2
+      : Infinity;
+    const nearHarv = harvDistSq <= 5.4 * 5.4;
+    if (nearHarv !== lastNearHarvesterRef.current) {
+      lastNearHarvesterRef.current = nearHarv;
+      store.setNearHarvester(nearHarv);
     }
 
     // Query nearby living trees for chopping target selection using live tool.range
@@ -541,6 +583,11 @@ export function PlayerCharacter() {
       swingAnimRef.current = 1.0;
 
       if (bestIdx >= 0) {
+        if (tool.isChainsaw) {
+          audioEngine.playChainsawCut(tool.tier);
+        } else {
+          audioEngine.playAxeChop();
+        }
         const dx = forest.posX[bestIdx] - worldSim.playerPos.x;
         const dz = forest.posZ[bestIdx] - worldSim.playerPos.z;
         if (!isFirstPerson) {
@@ -752,9 +799,6 @@ export function PlayerCharacter() {
   });
 
   const isChainsaw = toolTier >= 3;
-  const chainsawBodyMat =
-    toolTier === 3 ? mats.chainsawOrange : toolTier === 4 ? mats.chainsawProRed : mats.chainsawTurbo;
-  const chainsawBarLen = toolTier === 3 ? 0.58 : toolTier === 4 ? 0.72 : 0.86;
 
   return (
     <>
@@ -850,66 +894,20 @@ export function PlayerCharacter() {
 
             <group ref={handToolRef}>
               {!isChainsaw ? (
-                /* Tier 1 & Tier 2 Axes */
-                <group position={[0, -0.54, 0.16]} rotation={[Math.PI * 0.42, 0, 0]}>
-                  <mesh
-                    position={[0, 0.34, 0]}
-                    castShadow
-                    material={toolTier === 2 ? mats.axeHandleDark : mats.axeHandle}
-                  >
-                    <cylinderGeometry args={[0.028, 0.036, 0.94, 8]} />
-                  </mesh>
-                  <mesh position={[0, -0.02, 0]} material={mats.axeGrip}>
-                    <cylinderGeometry args={[0.039, 0.041, 0.24, 8]} />
-                  </mesh>
-                  {toolTier === 2 && (
-                    <mesh position={[0, 0.6, 0]} material={mats.beltBuckle}>
-                      <cylinderGeometry args={[0.038, 0.038, 0.08, 8]} />
-                    </mesh>
-                  )}
-                  <mesh position={[0, 0.72, -0.02]} castShadow material={mats.axePoll}>
-                    <boxGeometry args={[0.075, 0.15, 0.16]} />
-                  </mesh>
-                  <mesh position={[0, 0.72, 0.13]} castShadow material={mats.axeSteel}>
-                    <boxGeometry
-                      args={[0.038, toolTier === 2 ? 0.27 : 0.22, toolTier === 2 ? 0.22 : 0.18]}
-                    />
-                  </mesh>
-                  <mesh position={[0, 0.72, toolTier === 2 ? 0.25 : 0.23]} material={mats.axeEdge}>
-                    <boxGeometry args={[0.016, toolTier === 2 ? 0.29 : 0.24, 0.035]} />
-                  </mesh>
+                <group
+                  position={[0, -0.54, 0.24]}
+                  rotation={[Math.PI * 0.42, -Math.PI * 0.5, 0]}
+                  scale={0.48}
+                >
+                  <AxeModel tier={toolTier === 2 ? 2 : 1} />
                 </group>
               ) : (
-                /* Tier 3-5 Chainsaws */
-                <group position={[0, -0.52, 0.28]}>
-                  {/* Engine housing */}
-                  <mesh position={[0, 0, 0]} castShadow material={chainsawBodyMat}>
-                    <boxGeometry args={[0.24, 0.24, 0.38]} />
-                  </mesh>
-                  {/* Rear & top wrap handle */}
-                  <mesh position={[0, 0.16, -0.02]} material={mats.axeGrip}>
-                    <boxGeometry args={[0.26, 0.05, 0.24]} />
-                  </mesh>
-                  {/* Guide bar */}
-                  <mesh
-                    position={[0, -0.02, 0.18 + chainsawBarLen * 0.5]}
-                    castShadow
-                    material={mats.axeSteel}
-                  >
-                    <boxGeometry args={[0.035, 0.11, chainsawBarLen]} />
-                  </mesh>
-                  {/* Dark serrated chain border */}
-                  <mesh
-                    position={[0, -0.02, 0.18 + chainsawBarLen * 0.5]}
-                    material={mats.chainDark}
-                  >
-                    <boxGeometry args={[0.025, 0.135, chainsawBarLen + 0.04]} />
-                  </mesh>
-                  {toolTier === 5 && (
-                    <mesh position={[0, 0.13, 0.12]} material={mats.beltBuckle}>
-                      <boxGeometry args={[0.14, 0.06, 0.18]} />
-                    </mesh>
-                  )}
+                <group
+                  position={[0, -0.52, 0.34]}
+                  rotation={[0, -Math.PI * 0.5, 0]}
+                  scale={0.56}
+                >
+                  <ChainsawModel tier={(toolTier === 3 ? 3 : toolTier === 4 ? 4 : 5) as 3 | 4 | 5} />
                 </group>
               )}
             </group>
@@ -929,58 +927,12 @@ export function PlayerCharacter() {
       <group ref={fpToolGroupRef} visible={false}>
         <group ref={fpToolSwingRef}>
           {!isChainsaw ? (
-            <>
-              <mesh
-                position={[0, 0.08, 0]}
-                material={toolTier === 2 ? mats.axeHandleDark : mats.axeHandle}
-              >
-                <cylinderGeometry args={[0.02, 0.026, 0.64, 8]} />
-              </mesh>
-              <mesh position={[0, -0.14, 0]} material={mats.axeGrip}>
-                <cylinderGeometry args={[0.028, 0.029, 0.18, 8]} />
-              </mesh>
-              {toolTier === 2 && (
-                <mesh position={[0, 0.26, 0]} material={mats.beltBuckle}>
-                  <cylinderGeometry args={[0.028, 0.028, 0.06, 8]} />
-                </mesh>
-              )}
-              <mesh position={[0, 0.35, 0.015]} material={mats.axePoll}>
-                <boxGeometry args={[0.052, 0.11, 0.11]} />
-              </mesh>
-              <mesh position={[0, 0.35, -0.095]} material={mats.axeSteel}>
-                <boxGeometry
-                  args={[0.026, toolTier === 2 ? 0.2 : 0.165, toolTier === 2 ? 0.17 : 0.14]}
-                />
-              </mesh>
-              <mesh position={[0, 0.35, toolTier === 2 ? -0.19 : -0.17]} material={mats.axeEdge}>
-                <boxGeometry args={[0.011, toolTier === 2 ? 0.21 : 0.18, 0.026]} />
-              </mesh>
-            </>
+            <group position={[0, 0.06, 0]} rotation={[0, Math.PI * 0.5, 0]} scale={0.36}>
+              <AxeModel tier={toolTier === 2 ? 2 : 1} />
+            </group>
           ) : (
-            <group position={[0, 0.02, 0.05]}>
-              <mesh position={[0, 0, 0.08]} material={chainsawBodyMat}>
-                <boxGeometry args={[0.17, 0.17, 0.28]} />
-              </mesh>
-              <mesh position={[0, 0.11, 0.06]} material={mats.axeGrip}>
-                <boxGeometry args={[0.19, 0.036, 0.18]} />
-              </mesh>
-              <mesh
-                position={[0, -0.01, -0.06 - chainsawBarLen * 0.42]}
-                material={mats.axeSteel}
-              >
-                <boxGeometry args={[0.024, 0.085, chainsawBarLen * 0.85]} />
-              </mesh>
-              <mesh
-                position={[0, -0.01, -0.06 - chainsawBarLen * 0.42]}
-                material={mats.chainDark}
-              >
-                <boxGeometry args={[0.018, 0.105, chainsawBarLen * 0.85 + 0.03]} />
-              </mesh>
-              {toolTier === 5 && (
-                <mesh position={[0, 0.09, -0.01]} material={mats.beltBuckle}>
-                  <boxGeometry args={[0.1, 0.04, 0.12]} />
-                </mesh>
-              )}
+            <group position={[0, 0.0, -0.05]} rotation={[0, Math.PI * 0.5, 0]} scale={0.38}>
+              <ChainsawModel tier={(toolTier === 3 ? 3 : toolTier === 4 ? 4 : 5) as 3 | 4 | 5} />
             </group>
           )}
         </group>

@@ -1,0 +1,357 @@
+import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import { useFrame, useThree } from '@react-three/fiber';
+import * as THREE from 'three';
+import { HarvesterModel } from '../assets/toolAndMachineMeshes';
+import { getTreeAssets } from '../assets/treeGeometries';
+import {
+  DROPOFF_CENTER_X,
+  DROPOFF_CENTER_Z,
+  DROPOFF_HALF_D,
+  DROPOFF_HALF_W,
+  HALF_WORLD,
+  SAWMILL_INTAKE_POS,
+  TreeSpecies,
+} from '../config/constants';
+import { getHarvesterSpec } from '../config/upgrades';
+import { audioEngine } from '../engine/audioEngine';
+import { STATIC_BOX_COLLIDERS } from '../engine/collisionSystem';
+import { damageTree, getForestData, queryTreesInRadius } from '../engine/forestData';
+import { getTerrainHeight } from '../engine/terrainMath';
+import { spawnFlyingLog, worldSim } from '../engine/worldSim';
+import { useGameStore } from '../store/gameStore';
+import { LOG_SCALES, LOG_TINTS } from './FallingAndLogs';
+
+const MAX_CARGO_VISUAL = 80;
+const _zeroMatrix = new THREE.Matrix4().makeScale(0, 0, 0);
+const _mat = new THREE.Matrix4();
+const _pos = new THREE.Vector3();
+const _quat = new THREE.Quaternion();
+const _euler = new THREE.Euler();
+const _scale = new THREE.Vector3();
+const _lookTarget = new THREE.Vector3();
+const _nearbyBuf: number[] = [];
+
+export function ForestHarvester() {
+  const { camera, gl } = useThree();
+  const forest = useMemo(() => getForestData(), []);
+  const assets = useMemo(() => getTreeAssets(), []);
+
+  const harvesterLevel = useGameStore((s) => s.harvesterLevel);
+
+  const rootRef = useRef<THREE.Group>(null);
+  const boomRef = useRef<THREE.Group>(null);
+  const headRef = useRef<THREE.Group>(null);
+  const sawDiscRef = useRef<THREE.Mesh>(null);
+  const cargoMeshRef = useRef<THREE.InstancedMesh>(null);
+
+  const keysRef = useRef<Set<string>>(new Set());
+  const rightDragRef = useRef(false);
+  const camYawOffsetRef = useRef(0);
+  const camPitchRef = useRef(0.36);
+  const camDistRef = useRef(15.5);
+  const cutCooldownRef = useRef(0);
+  const offloadTimerRef = useRef(0);
+
+  useEffect(() => {
+    worldSim.harvesterSpawned = harvesterLevel > 0;
+    return () => {
+      worldSim.harvesterSpawned = false;
+      audioEngine.updateHarvesterEngine(false, 0);
+    };
+  }, [harvesterLevel]);
+
+  useLayoutEffect(() => {
+    const mesh = cargoMeshRef.current;
+    if (!mesh) return;
+    const c = new THREE.Color(0xffffff);
+    for (let i = 0; i < MAX_CARGO_VISUAL; i++) {
+      mesh.setMatrixAt(i, _zeroMatrix);
+      mesh.setColorAt(i, c);
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    mesh.frustumCulled = false;
+  }, [harvesterLevel]);
+
+  useEffect(() => {
+    if (harvesterLevel <= 0) return;
+    const canvas = gl.domElement;
+
+    const clearInputs = () => {
+      keysRef.current.clear();
+      rightDragRef.current = false;
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      const s = useGameStore.getState();
+      if (!s.inHarvester || s.settingsOpen || s.upgradeModalOpen || s.legalModalOpen) return;
+
+      if (e.code === 'KeyF' && !e.repeat) {
+        clearInputs();
+        // Place player safely to the left of the harvester cabin upon exit
+        const exitX = worldSim.harvesterPos.x - Math.cos(worldSim.harvesterYaw) * 2.8;
+        const exitZ = worldSim.harvesterPos.z + Math.sin(worldSim.harvesterYaw) * 2.8;
+        worldSim.playerPos.set(exitX, getTerrainHeight(exitX, exitZ), exitZ);
+        s.setInHarvester(false);
+        audioEngine.updateHarvesterEngine(false, 0);
+        return;
+      }
+
+      keysRef.current.add(e.code);
+    };
+
+    const onKeyUp = (e: KeyboardEvent) => {
+      keysRef.current.delete(e.code);
+    };
+
+    const onMouseDown = (e: MouseEvent) => {
+      const s = useGameStore.getState();
+      if (!s.inHarvester || s.settingsOpen || s.upgradeModalOpen || s.legalModalOpen) return;
+      if (e.target === canvas && (e.button === 2 || e.button === 1)) {
+        rightDragRef.current = true;
+      }
+    };
+
+    const onMouseUp = (e: MouseEvent) => {
+      if (e.button === 2 || e.button === 1) rightDragRef.current = false;
+    };
+
+    const onMouseMove = (e: MouseEvent) => {
+      const s = useGameStore.getState();
+      if (!s.inHarvester || !rightDragRef.current) return;
+      camYawOffsetRef.current -= e.movementX * 0.0045;
+      camPitchRef.current = Math.max(0.14, Math.min(1.05, camPitchRef.current + e.movementY * 0.0038));
+    };
+
+    const onWheel = (e: WheelEvent) => {
+      const s = useGameStore.getState();
+      if (!s.inHarvester || s.settingsOpen || s.upgradeModalOpen || s.legalModalOpen) return;
+      camDistRef.current = Math.max(9.5, Math.min(28.0, camDistRef.current + e.deltaY * 0.01));
+    };
+
+    const onBlur = () => clearInputs();
+
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('mousedown', onMouseDown);
+    window.addEventListener('mouseup', onMouseUp);
+    window.addEventListener('mousemove', onMouseMove);
+    window.addEventListener('wheel', onWheel, { passive: true });
+    window.addEventListener('blur', onBlur);
+
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('mousedown', onMouseDown);
+      window.removeEventListener('mouseup', onMouseUp);
+      window.removeEventListener('mousemove', onMouseMove);
+      window.removeEventListener('wheel', onWheel);
+      window.removeEventListener('blur', onBlur);
+    };
+  }, [gl, harvesterLevel]);
+
+  useFrame((state, rawDelta) => {
+    if (harvesterLevel <= 0) return;
+    const dt = Math.min(rawDelta, 0.05);
+    const store = useGameStore.getState();
+    const spec = getHarvesterSpec(store.harvesterLevel);
+    const driving =
+      store.inHarvester && !store.settingsOpen && !store.upgradeModalOpen && !store.legalModalOpen;
+    const keys = keysRef.current;
+
+    if (!driving) {
+      keys.clear();
+      rightDragRef.current = false;
+      audioEngine.updateHarvesterEngine(false, 0);
+    }
+
+    let throttle = 0;
+    let cuttingNow = false;
+
+    if (driving) {
+      let fwd = 0;
+      let turn = 0;
+      if (keys.has('KeyW') || keys.has('ArrowUp')) fwd += 1;
+      if (keys.has('KeyS') || keys.has('ArrowDown')) fwd -= 0.75;
+      if (keys.has('KeyA') || keys.has('ArrowLeft')) turn += 1;
+      if (keys.has('KeyD') || keys.has('ArrowRight')) turn -= 1;
+      if (keys.has('KeyQ')) camYawOffsetRef.current += dt * 1.8;
+      if (keys.has('KeyE')) camYawOffsetRef.current -= dt * 1.8;
+
+      const turbo = keys.has('ShiftLeft') || keys.has('ShiftRight');
+      const moveSpeed = spec.driveSpeed * (turbo ? 1.4 : 1.0);
+      throttle = Math.abs(fwd) * (turbo ? 1.4 : 1.0);
+
+      worldSim.harvesterYaw += turn * 1.65 * dt;
+
+      const sinY = Math.sin(worldSim.harvesterYaw);
+      const cosY = Math.cos(worldSim.harvesterYaw);
+      const nextX = worldSim.harvesterPos.x + sinY * fwd * moveSpeed * dt;
+      const nextZ = worldSim.harvesterPos.z + cosY * fwd * moveSpeed * dt;
+
+      // Simple structure clearance check against sawmill & kiosk
+      let blocked = false;
+      for (let i = 0; i < STATIC_BOX_COLLIDERS.length; i++) {
+        const b = STATIC_BOX_COLLIDERS[i];
+        const dx = nextX - b.cx;
+        const dz = nextZ - b.cz;
+        const limit = Math.max(b.hx, b.hz) + 1.85;
+        if (dx * dx + dz * dz < limit * limit) {
+          // Only block on core shed/kiosk/sign footprints
+          if (Math.abs(dx) < b.hx + 1.45 && Math.abs(dz) < b.hz + 1.45) {
+            blocked = true;
+            break;
+          }
+        }
+      }
+
+      if (!blocked) {
+        const bound = HALF_WORLD - 6.0;
+        worldSim.harvesterPos.x = Math.max(-bound, Math.min(bound, nextX));
+        worldSim.harvesterPos.z = Math.max(-bound, Math.min(bound, nextZ));
+      }
+
+      // Sync playerPos with harvester so shadows & dropoff triggers follow smoothly
+      worldSim.playerPos.copy(worldSim.harvesterPos);
+      audioEngine.updateHarvesterEngine(true, throttle);
+
+      // Auto-Cut nearby living trees in front of the Harvester felling head!
+      const headWorldX = worldSim.harvesterPos.x + sinY * 4.2;
+      const headWorldZ = worldSim.harvesterPos.z + cosY * 4.2;
+      const nearCount = queryTreesInRadius(forest, headWorldX, headWorldZ, 3.8, _nearbyBuf);
+
+      cutCooldownRef.current = Math.max(0, cutCooldownRef.current - dt);
+      if (nearCount > 0) {
+        cuttingNow = true;
+        if (cutCooldownRef.current <= 0) {
+          cutCooldownRef.current = 0.16;
+          // Cut up to 2 trees simultaneously for massive deforestation power!
+          const maxSimultaneous = Math.min(2, nearCount);
+          for (let i = 0; i < maxSimultaneous; i++) {
+            const idx = _nearbyBuf[i];
+            const res = damageTree(forest, idx, spec.cutDamage, sinY, cosY);
+            if (res && res.felled) {
+              // Auto-collect 2-3 logs straight into the Harvester Cargo Bunk!
+              const cargoLogs = res.species === TreeSpecies.Redwood ? 3 : 2;
+              for (let k = 0; k < cargoLogs; k++) {
+                useGameStore.getState().pushHarvesterLog(res.species);
+              }
+            }
+          }
+          audioEngine.playChainsawCut(5);
+        }
+      }
+
+      // Smooth 3rd-person follow camera behind Harvester
+      const totalYaw = worldSim.harvesterYaw + Math.PI + camYawOffsetRef.current;
+      const horiz = Math.cos(camPitchRef.current) * camDistRef.current;
+      const camX = worldSim.harvesterPos.x + Math.sin(totalYaw) * horiz;
+      const camZ = worldSim.harvesterPos.z + Math.cos(totalYaw) * horiz;
+      let camY = worldSim.harvesterPos.y + 3.2 + Math.sin(camPitchRef.current) * camDistRef.current;
+      const floorY = getTerrainHeight(camX, camZ) + 1.6;
+      if (camY < floorY) camY = floorY;
+
+      const lerp = Math.min(1, dt * 10);
+      camera.position.x += (camX - camera.position.x) * lerp;
+      camera.position.y += (camY - camera.position.y) * lerp;
+      camera.position.z += (camZ - camera.position.z) * lerp;
+      _lookTarget.set(
+        worldSim.harvesterPos.x,
+        worldSim.harvesterPos.y + 2.2,
+        worldSim.harvesterPos.z
+      );
+      camera.lookAt(_lookTarget);
+    }
+
+    // Anchor Harvester to terrain height & compute subtle pitch/roll slope alignment
+    const hx = worldSim.harvesterPos.x;
+    const hz = worldSim.harvesterPos.z;
+    const hy = getTerrainHeight(hx, hz);
+    worldSim.harvesterPos.y = hy;
+
+    if (rootRef.current) {
+      rootRef.current.position.set(hx, hy, hz);
+      rootRef.current.rotation.y = worldSim.harvesterYaw;
+    }
+
+    // Animate boom arm & felling head when cutting
+    if (boomRef.current) {
+      const targetPitch = cuttingNow ? 0.14 + Math.sin(state.clock.elapsedTime * 12) * 0.05 : 0;
+      boomRef.current.rotation.x += (targetPitch - boomRef.current.rotation.x) * Math.min(1, dt * 10);
+    }
+    if (sawDiscRef.current) {
+      sawDiscRef.current.rotation.y += dt * (cuttingNow ? 26.0 : driving ? 8.0 : 0.0);
+    }
+
+    // Drop-off Zone rapid unloading when Harvester enters Piazzola Scarico Legna
+    const inDropoff =
+      Math.abs(hx - DROPOFF_CENTER_X) <= DROPOFF_HALF_W + 2.2 &&
+      Math.abs(hz - DROPOFF_CENTER_Z) <= DROPOFF_HALF_D + 2.2;
+    if (driving) {
+      worldSim.inDropoffZone = inDropoff;
+    }
+
+    if (inDropoff && store.harvesterCargo.length > 0) {
+      offloadTimerRef.current -= dt;
+      if (offloadTimerRef.current <= 0) {
+        offloadTimerRef.current = 0.065;
+        const popped = store.popHarvesterLog();
+        if (popped !== null) {
+          spawnFlyingLog(
+            popped,
+            hx,
+            hy + 2.3,
+            hz,
+            SAWMILL_INTAKE_POS[0],
+            SAWMILL_INTAKE_POS[1],
+            SAWMILL_INTAKE_POS[2],
+            worldSim.harvesterYaw
+          );
+        }
+      }
+    }
+
+    // Render Cargo Bunk stacked logs (InstancedMesh)
+    const cargoMesh = cargoMeshRef.current;
+    if (cargoMesh) {
+      const cargo = useGameStore.getState().harvesterCargo;
+      const cols = 4;
+      for (let i = 0; i < MAX_CARGO_VISUAL; i++) {
+        if (i < cargo.length) {
+          const sp = cargo[i];
+          const [sx, sy, sz] = LOG_SCALES[sp];
+          const row = Math.floor(i / cols);
+          const col = i % cols;
+          const xOff = (col - 1.5) * 0.42;
+          const yOff = 1.78 + Math.min(8, row) * 0.24;
+          const zOff = -0.32 + ((row % 2) - 0.5) * 0.12;
+
+          _pos.set(xOff, yOff, zOff);
+          _euler.set(0, Math.PI * 0.5, 0);
+          _quat.setFromEuler(_euler);
+          _scale.set(sx * 0.65, sy * 0.65, sz * 0.65);
+          _mat.compose(_pos, _quat, _scale);
+          cargoMesh.setMatrixAt(i, _mat);
+          cargoMesh.setColorAt(i, LOG_TINTS[sp]);
+        } else {
+          cargoMesh.setMatrixAt(i, _zeroMatrix);
+        }
+      }
+      cargoMesh.instanceMatrix.needsUpdate = true;
+      if (cargoMesh.instanceColor) cargoMesh.instanceColor.needsUpdate = true;
+    }
+  });
+
+  if (harvesterLevel <= 0) return null;
+
+  return (
+    <group ref={rootRef} name="forest-harvester">
+      <HarvesterModel boomRef={boomRef} headRef={headRef} sawDiscRef={sawDiscRef} />
+      <instancedMesh
+        ref={cargoMeshRef}
+        args={[assets.logGeometry, assets.stumpAndLogMaterial, MAX_CARGO_VISUAL]}
+        castShadow
+      />
+    </group>
+  );
+}

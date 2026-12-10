@@ -84,6 +84,11 @@ export const worldSim = {
   playerSpeed: 0,
   inDropoffZone: false,
 
+  // Drivable Forest Harvester spatial state (shared with collisionSystem & SceneLighting)
+  harvesterPos: new THREE.Vector3(-11.5, 0, 11.5),
+  harvesterYaw: 0.45,
+  harvesterSpawned: false,
+
   // Trees whose chunk InstancedMesh needs immediate update (felled -> stump)
   felledQueue: [] as number[],
 

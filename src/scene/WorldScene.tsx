@@ -9,6 +9,8 @@ import { SawmillBase } from './SawmillBase';
 import { SceneLighting } from './SceneLighting';
 import { PlayerCharacter } from './PlayerCharacter';
 import { FallingAndLogs } from './FallingAndLogs';
+import { ForestHarvester } from './ForestHarvester';
+import { AutoLoggers } from './AutoLoggers';
 
 /**
  * Throttled FPS sampler — accumulates frames in refs and pushes to Zustand
@@ -43,6 +45,8 @@ function SceneContent() {
       <SawmillBase />
       <FallingAndLogs />
       <PlayerCharacter />
+      <ForestHarvester />
+      <AutoLoggers />
 
       {aoEnabled && (
         <EffectComposer multisampling={4}>

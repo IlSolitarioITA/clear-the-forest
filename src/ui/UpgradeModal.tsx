@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import {
   Axe,
   Backpack,
+  Bot,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
@@ -13,14 +14,18 @@ import {
   TrendingUp,
   Wrench,
   X,
-  Zap,
 } from 'lucide-react';
 import {
   CARRY_CAPACITY_LEVELS,
+  DRONE_COSTS,
+  getHarvesterSpec,
   getNextUpgradeCost,
   getSpeedMultiplier,
   getWoodValueMultiplier,
+  HARVESTER_SPECS,
   MAX_CARRY_LEVEL,
+  MAX_DRONES,
+  MAX_HARVESTER_LEVEL,
   MAX_SPEED_LEVEL,
   MAX_VALUE_LEVEL,
   TOOL_TIERS,
@@ -35,13 +40,11 @@ function formatIt(n: number): string {
 
 interface CarouselEntry {
   id: ShowroomModelId;
-  kind: 'tool' | 'machine';
+  kind: 'tool' | 'harvester' | 'drone';
   tier?: number;
   title: string;
   category: string;
   description: string;
-  stats: Array<{ label: string; value: string }>;
-  cost: number | null;
 }
 
 const CAROUSEL_ENTRIES: readonly CarouselEntry[] = [
@@ -52,26 +55,22 @@ const CAROUSEL_ENTRIES: readonly CarouselEntry[] = [
     title: t.name,
     category: t.isChainsaw ? `Motosega • Tier ${t.tier}` : `Ascia • Tier ${t.tier}`,
     description: t.shortDesc,
-    stats: [
-      { label: 'Danno', value: `${t.damage} HP` },
-      { label: 'Cadenza', value: `${(1 / t.cooldown).toFixed(1)}/s` },
-      { label: 'Raggio', value: `${t.range.toFixed(1)} m` },
-    ],
-    cost: t.cost,
   })),
   {
     id: 'machine-harvester',
-    kind: 'machine',
+    kind: 'harvester',
     title: 'Harvester Forestale X1',
-    category: 'Automazione • Macchina Pesante',
+    category: 'Macchina Guidabile',
     description:
-      'Abbattitrice cingolata autonoma con braccio idraulico e testa tagliatrice ad alta coppia (Sprint 3).',
-    stats: [
-      { label: 'Modalità', value: 'Autonoma' },
-      { label: 'Capacità', value: 'Taglio Massivo' },
-      { label: 'Stato', value: 'In Arrivo' },
-    ],
-    cost: null,
+      'Abbattitrice cingolata guidabile (premi F vicino alla cabina): taglia automaticamente gli alberi a tiro con la testa idraulica e trasporta fino a 80 tronchi.',
+  },
+  {
+    id: 'machine-drone',
+    kind: 'drone',
+    title: 'Drone Taglialegna AI',
+    category: 'Automazione • Squadra Droni',
+    description:
+      'Vola autonomamente nella foresta, abbatte gli alberi vivi più vicini e consegna i tronchi alla Piazzola Scarico Legna generando $ continui.',
   },
 ];
 
@@ -84,20 +83,20 @@ export function UpgradeModal() {
   const unlockedToolTier = useGameStore((s) => s.unlockedToolTier);
   const speedLevel = useGameStore((s) => s.speedLevel);
   const valueLevel = useGameStore((s) => s.valueLevel);
+  const harvesterLevel = useGameStore((s) => s.harvesterLevel);
+  const droneCount = useGameStore((s) => s.droneCount);
   const buyUpgrade = useGameStore((s) => s.buyUpgrade);
   const equipToolTier = useGameStore((s) => s.equipToolTier);
 
   const [carouselIdx, setCarouselIdx] = useState(0);
   const [justBought, setJustBought] = useState<string | null>(null);
 
-  // Sync carousel to currently equipped tool when modal opens
   useEffect(() => {
     if (open) {
       setCarouselIdx(Math.max(0, Math.min(CAROUSEL_ENTRIES.length - 1, toolTier - 1)));
     }
   }, [open, toolTier]);
 
-  // ArrowLeft / ArrowRight keyboard navigation inside the showroom
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
@@ -116,7 +115,14 @@ export function UpgradeModal() {
   if (!open) return null;
 
   const entry = CAROUSEL_ENTRIES[carouselIdx];
-  const levels = { carryLevel, toolTier: unlockedToolTier, speedLevel, valueLevel };
+  const levels = {
+    carryLevel,
+    toolTier: unlockedToolTier,
+    speedLevel,
+    valueLevel,
+    harvesterLevel,
+    droneCount,
+  };
 
   const flashPurchase = (id: string) => {
     setJustBought(id);
@@ -125,17 +131,36 @@ export function UpgradeModal() {
     }, 650);
   };
 
-  const handleBuyCharacterUpgrade = (key: UpgradeKey) => {
+  const handleBuy = (key: UpgradeKey, flashId: string) => {
     if (buyUpgrade(key)) {
-      flashPurchase(key);
+      flashPurchase(flashId);
     }
   };
 
-  const handleBuyNextTool = () => {
-    if (buyUpgrade('tool')) {
-      flashPurchase(entry.id);
-    }
-  };
+  // Compute dynamic stats for selected carousel item
+  let stats: Array<{ label: string; value: string }> = [];
+  if (entry.kind === 'tool' && entry.tier !== undefined) {
+    const spec = TOOL_TIERS[entry.tier - 1];
+    stats = [
+      { label: 'Danno', value: `${spec.damage} HP` },
+      { label: 'Cadenza', value: `${(1 / spec.cooldown).toFixed(1)}/s` },
+      { label: 'Raggio', value: `${spec.range.toFixed(1)} m` },
+    ];
+  } else if (entry.kind === 'harvester') {
+    const activeSpec =
+      harvesterLevel > 0 ? getHarvesterSpec(harvesterLevel) : HARVESTER_SPECS[0];
+    stats = [
+      { label: 'Livello', value: `${harvesterLevel} / ${MAX_HARVESTER_LEVEL}` },
+      { label: 'Cargo', value: `${activeSpec.cargoCapacity} tronchi` },
+      { label: 'Taglio', value: `${activeSpec.cutDamage} dmg` },
+    ];
+  } else if (entry.kind === 'drone') {
+    stats = [
+      { label: 'Unità Attive', value: `${droneCount} / ${MAX_DRONES}` },
+      { label: 'Modalità', value: 'Autonoma 24/7' },
+      { label: 'Scarico', value: 'Auto $' },
+    ];
+  }
 
   const characterUpgrades: Array<{
     key: UpgradeKey;
@@ -181,11 +206,16 @@ export function UpgradeModal() {
   ];
 
   const isToolEntry = entry.kind === 'tool' && entry.tier !== undefined;
+  const toolSpec = isToolEntry ? TOOL_TIERS[entry.tier! - 1] : null;
   const isOwned = isToolEntry && entry.tier! <= unlockedToolTier;
   const isEquipped = isToolEntry && entry.tier === toolTier;
   const isNextUnlockable = isToolEntry && entry.tier === unlockedToolTier + 1;
   const isFutureLocked = isToolEntry && entry.tier! > unlockedToolTier + 1;
-  const canAffordTool = isNextUnlockable && entry.cost !== null && money >= entry.cost;
+  const canAffordTool = isNextUnlockable && toolSpec !== null && money >= toolSpec.cost;
+
+  const harvesterNextCost =
+    harvesterLevel < MAX_HARVESTER_LEVEL ? HARVESTER_SPECS[harvesterLevel].cost : null;
+  const droneNextCost = droneCount < MAX_DRONES ? DRONE_COSTS[droneCount] : null;
 
   return (
     <div className="fixed inset-0 z-30 flex items-center justify-center bg-slate-950/75 p-4 backdrop-blur-sm">
@@ -199,7 +229,7 @@ export function UpgradeModal() {
             <div>
               <h2 className="text-lg font-bold tracking-tight">Officina &amp; Showroom Upgrade</h2>
               <p className="text-xs text-slate-400">
-                Ispeziona gli attrezzi in 3D, potenzia l&apos;equipaggiamento e prepara l&apos;automazione
+                Attrezzi evoluti, Harvester guidabile e squadra Droni Taglialegna AI
               </p>
             </div>
           </div>
@@ -222,11 +252,9 @@ export function UpgradeModal() {
 
         {/* Top Section: Interactive 3D Carousel Showroom */}
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-          {/* Left 7 cols: 3D Viewport + Carousel Arrows */}
           <div className="relative lg:col-span-7">
             <ShowroomPreview3D modelId={entry.id} />
 
-            {/* Left / Right Carousel Arrows */}
             <button
               type="button"
               onClick={() =>
@@ -246,7 +274,6 @@ export function UpgradeModal() {
               <ChevronRight className="h-5 w-5" />
             </button>
 
-            {/* Carousel Dots */}
             <div className="mt-2.5 flex items-center justify-center gap-1.5">
               {CAROUSEL_ENTRIES.map((item, idx) => (
                 <button
@@ -264,7 +291,7 @@ export function UpgradeModal() {
             </div>
           </div>
 
-          {/* Right 5 cols: Selected Tool/Machine Details & Action */}
+          {/* Right 5 cols: Details & Purchase Action */}
           <div
             className={`flex flex-col justify-between rounded-xl border p-4 transition lg:col-span-5 ${
               justBought === entry.id
@@ -275,8 +302,10 @@ export function UpgradeModal() {
             <div>
               <div className="mb-2 flex items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-1.5 rounded-md bg-slate-950/80 px-2.5 py-1 text-[11px] font-semibold text-emerald-300 ring-1 ring-white/10">
-                  {entry.kind === 'machine' ? (
+                  {entry.kind === 'harvester' ? (
                     <Cpu className="h-3.5 w-3.5 text-amber-400" />
+                  ) : entry.kind === 'drone' ? (
+                    <Bot className="h-3.5 w-3.5 text-sky-400" />
                   ) : (
                     <Axe className="h-3.5 w-3.5 text-amber-400" />
                   )}
@@ -293,9 +322,8 @@ export function UpgradeModal() {
               <h3 className="text-lg font-extrabold tracking-tight text-white">{entry.title}</h3>
               <p className="mt-1 text-xs leading-relaxed text-slate-300">{entry.description}</p>
 
-              {/* Spec Badges */}
               <div className="mt-4 grid grid-cols-3 gap-2">
-                {entry.stats.map((st) => (
+                {stats.map((st) => (
                   <div
                     key={st.label}
                     className="rounded-lg border border-white/10 bg-slate-950/70 px-2.5 py-2 text-center"
@@ -309,13 +337,53 @@ export function UpgradeModal() {
               </div>
             </div>
 
-            {/* Action Button */}
-            <div className="mt-4 pt-3 border-t border-white/10">
-              {entry.kind === 'machine' ? (
-                <div className="flex w-full items-center justify-center gap-2 rounded-xl border border-amber-400/35 bg-amber-500/10 py-2.5 text-xs font-bold text-amber-300">
-                  <Zap className="h-4 w-4" />
-                  Anteprima 3D • Automazione Sprint 3
-                </div>
+            <div className="mt-4 border-t border-white/10 pt-3">
+              {entry.kind === 'harvester' ? (
+                harvesterNextCost === null ? (
+                  <div className="flex w-full items-center justify-center gap-2 rounded-xl border border-emerald-400/35 bg-emerald-500/15 py-2.5 text-xs font-bold text-emerald-300">
+                    <CheckCircle2 className="h-4 w-4" />
+                    Harvester Livello Massimo (Cargo 80)
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={money < harvesterNextCost}
+                    onClick={() => handleBuy('harvester', entry.id)}
+                    className={`flex w-full items-center justify-between rounded-xl px-4 py-2.5 text-xs font-bold transition ${
+                      money >= harvesterNextCost
+                        ? 'cursor-pointer bg-amber-400 text-slate-950 hover:bg-amber-300 active:scale-[0.98]'
+                        : 'cursor-not-allowed border border-white/10 bg-slate-900/80 text-slate-500'
+                    }`}
+                  >
+                    <span>
+                      {harvesterLevel === 0
+                        ? 'Acquista Harvester (Spawna in Radura)'
+                        : `Potenzia Harvester → Lv. ${harvesterLevel + 1}`}
+                    </span>
+                    <span className="font-mono text-sm">${formatIt(harvesterNextCost)}</span>
+                  </button>
+                )
+              ) : entry.kind === 'drone' ? (
+                droneNextCost === null ? (
+                  <div className="flex w-full items-center justify-center gap-2 rounded-xl border border-emerald-400/35 bg-emerald-500/15 py-2.5 text-xs font-bold text-emerald-300">
+                    <CheckCircle2 className="h-4 w-4" />
+                    Squadra Completa (6 / 6 Droni)
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={money < droneNextCost}
+                    onClick={() => handleBuy('drone', entry.id)}
+                    className={`flex w-full items-center justify-between rounded-xl px-4 py-2.5 text-xs font-bold transition ${
+                      money >= droneNextCost
+                        ? 'cursor-pointer bg-sky-400 text-slate-950 hover:bg-sky-300 active:scale-[0.98]'
+                        : 'cursor-not-allowed border border-white/10 bg-slate-900/80 text-slate-500'
+                    }`}
+                  >
+                    <span>Schiera Drone #{droneCount + 1}</span>
+                    <span className="font-mono text-sm">${formatIt(droneNextCost)}</span>
+                  </button>
+                )
               ) : isEquipped ? (
                 <div className="flex w-full items-center justify-center gap-2 rounded-xl border border-emerald-400/35 bg-emerald-500/15 py-2.5 text-xs font-bold text-emerald-300">
                   <CheckCircle2 className="h-4 w-4" />
@@ -330,11 +398,11 @@ export function UpgradeModal() {
                   <Sparkles className="h-4 w-4" />
                   Equipaggia {entry.title}
                 </button>
-              ) : isNextUnlockable && entry.cost !== null ? (
+              ) : isNextUnlockable && toolSpec !== null ? (
                 <button
                   type="button"
                   disabled={!canAffordTool}
-                  onClick={handleBuyNextTool}
+                  onClick={() => handleBuy('tool', entry.id)}
                   className={`flex w-full items-center justify-between rounded-xl px-4 py-2.5 text-xs font-bold transition ${
                     canAffordTool
                       ? 'cursor-pointer bg-emerald-500 text-slate-950 hover:bg-emerald-400 active:scale-[0.98]'
@@ -342,7 +410,7 @@ export function UpgradeModal() {
                   }`}
                 >
                   <span>Acquista &amp; Equipaggia</span>
-                  <span className="font-mono text-sm">${formatIt(entry.cost)}</span>
+                  <span className="font-mono text-sm">${formatIt(toolSpec.cost)}</span>
                 </button>
               ) : isFutureLocked ? (
                 <div className="flex w-full items-center justify-center gap-2 rounded-xl border border-white/10 bg-slate-950/70 py-2.5 text-xs font-semibold text-slate-400">
@@ -354,7 +422,7 @@ export function UpgradeModal() {
           </div>
         </div>
 
-        {/* Bottom Section: Character & Economy Upgrades (Spalle, Velocità, Valore Legno) */}
+        {/* Bottom Section: Character & Economy Upgrades */}
         <div className="mt-4">
           <div className="mb-2 flex items-center justify-between">
             <span className="text-xs font-bold uppercase tracking-wider text-slate-400">
@@ -362,7 +430,7 @@ export function UpgradeModal() {
             </span>
             <span className="text-[11px] text-slate-500">
               Usa <kbd className="rounded bg-slate-800 px-1 font-mono text-slate-300">◀</kbd>{' '}
-              <kbd className="rounded bg-slate-800 px-1 font-mono text-slate-300">▶</kbd> per sfogliare il carosello
+              <kbd className="rounded bg-slate-800 px-1 font-mono text-slate-300">▶</kbd> per sfogliare Attrezzi, Harvester e Droni
             </span>
           </div>
 
@@ -405,7 +473,7 @@ export function UpgradeModal() {
                       <button
                         type="button"
                         disabled={!canAfford}
-                        onClick={() => handleBuyCharacterUpgrade(up.key)}
+                        onClick={() => handleBuy(up.key, up.key)}
                         className={`flex w-full items-center justify-between rounded-lg px-3 py-1.5 text-xs font-bold transition ${
                           canAfford
                             ? 'cursor-pointer bg-emerald-500 text-slate-950 hover:bg-emerald-400 active:scale-[0.98]'

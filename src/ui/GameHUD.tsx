@@ -3,18 +3,27 @@ import {
   AlertTriangle,
   Axe,
   Backpack,
+  Bot,
   Camera,
   Coins,
   Gauge,
+  Save,
   Settings,
+  ShieldCheck,
   Sparkles,
   Trees,
+  Truck,
+  Volume2,
+  VolumeX,
+  X,
 } from 'lucide-react';
 import { SPECIES_CONFIG } from '../config/constants';
 import {
   getEffectiveWoodValue,
+  getHarvesterSpec,
   getNextUpgradeCost,
   getToolSpec,
+  MAX_DRONES,
   type UpgradeKey,
 } from '../config/upgrades';
 import { useGameStore } from '../store/gameStore';
@@ -23,7 +32,14 @@ function formatItalianInt(n: number): string {
   return n.toLocaleString('it-IT');
 }
 
-const UPGRADE_KEYS: readonly UpgradeKey[] = ['carry', 'tool', 'speed', 'value'];
+const UPGRADE_KEYS: readonly UpgradeKey[] = [
+  'carry',
+  'tool',
+  'speed',
+  'value',
+  'harvester',
+  'drone',
+];
 
 export function GameHUD() {
   const money = useGameStore((s) => s.money);
@@ -34,18 +50,54 @@ export function GameHUD() {
   const unlockedToolTier = useGameStore((s) => s.unlockedToolTier);
   const speedLevel = useGameStore((s) => s.speedLevel);
   const valueLevel = useGameStore((s) => s.valueLevel);
+  const harvesterLevel = useGameStore((s) => s.harvesterLevel);
+  const harvesterCargoCount = useGameStore((s) => s.harvesterCargo.length);
+  const inHarvester = useGameStore((s) => s.inHarvester);
+  const nearHarvester = useGameStore((s) => s.nearHarvester);
+  const droneCount = useGameStore((s) => s.droneCount);
   const felledCount = useGameStore((s) => s.felledCount);
   const totalTrees = useGameStore((s) => s.totalTrees);
   const fps = useGameStore((s) => s.fps);
+  const audioMuted = useGameStore((s) => s.audioMuted);
   const cameraMode = useGameStore((s) => s.cameraMode);
   const pointerLocked = useGameStore((s) => s.pointerLocked);
   const targetTree = useGameStore((s) => s.targetTree);
   const nearUpgradeKiosk = useGameStore((s) => s.nearUpgradeKiosk);
   const lastEarned = useGameStore((s) => s.lastEarned);
+  const storageWarning = useGameStore((s) => s.storageWarning);
+  const dismissStorageWarning = useGameStore((s) => s.dismissStorageWarning);
   const setSettingsOpen = useGameStore((s) => s.setSettingsOpen);
   const setUpgradeModalOpen = useGameStore((s) => s.setUpgradeModalOpen);
+  const setLegalModalOpen = useGameStore((s) => s.setLegalModalOpen);
+  const toggleAudioMuted = useGameStore((s) => s.toggleAudioMuted);
+  const saveGame = useGameStore((s) => s.saveGame);
 
   const [earnToast, setEarnToast] = useState<number | null>(null);
+  const [savedToast, setSavedToast] = useState(false);
+
+  // Auto-save every 20 seconds + immediate save on tab hide / page reload (F5)
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      useGameStore.getState().saveGame();
+    }, 20_000);
+
+    const onBeforeUnload = () => {
+      useGameStore.getState().saveGame();
+    };
+    const onVisibilityChange = () => {
+      if (document.hidden) {
+        useGameStore.getState().saveGame();
+      }
+    };
+
+    window.addEventListener('beforeunload', onBeforeUnload);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      window.clearInterval(id);
+      window.removeEventListener('beforeunload', onBeforeUnload);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, []);
 
   useEffect(() => {
     if (!lastEarned) return;
@@ -54,12 +106,30 @@ export function GameHUD() {
     return () => window.clearTimeout(t);
   }, [lastEarned]);
 
+  const handleManualSave = () => {
+    if (saveGame()) {
+      setSavedToast(true);
+      window.setTimeout(() => setSavedToast(false), 1600);
+    }
+  };
+
   const percent = totalTrees > 0 ? (felledCount / totalTrees) * 100 : 0;
-  const isFull = carriedCount >= shoulderCapacity;
-  const inChopRange = targetTree !== null;
+  const harvesterCap = harvesterLevel > 0 ? getHarvesterSpec(harvesterLevel).cargoCapacity : 40;
+  const activeCount = inHarvester ? harvesterCargoCount : carriedCount;
+  const activeCap = inHarvester ? harvesterCap : shoulderCapacity;
+  const isFull = activeCount >= activeCap;
+
+  const inChopRange = !inHarvester && targetTree !== null;
   const currentTool = getToolSpec(toolTier);
 
-  const levels = { carryLevel, toolTier: unlockedToolTier, speedLevel, valueLevel };
+  const levels = {
+    carryLevel,
+    toolTier: unlockedToolTier,
+    speedLevel,
+    valueLevel,
+    harvesterLevel,
+    droneCount,
+  };
   const hasAffordableUpgrade = UPGRADE_KEYS.some((k) => {
     const c = getNextUpgradeCost(k, levels);
     return c !== null && money >= c;
@@ -72,10 +142,10 @@ export function GameHUD() {
 
   return (
     <div className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between p-4">
-      {/* Top Area: Left stats | Center Global Progress + Top Banners | Right Controls */}
+      {/* Top Area */}
       <div className="flex flex-col items-center gap-2.5">
-        <div className="flex w-full items-start justify-between gap-4">
-          {/* Left: Money, Shoulder Capacity & Upgrade Button */}
+        <div className="flex w-full items-start justify-between gap-3">
+          {/* Left: Money, Carry/Cargo Capacity, Upgrade Button & Drones */}
           <div className="pointer-events-auto flex flex-wrap items-center gap-2">
             <div className="relative flex items-center gap-2 rounded-xl border border-white/15 bg-slate-950/75 px-3.5 py-2 shadow-lg backdrop-blur-md">
               <Coins className="h-4 w-4 text-amber-400" />
@@ -99,16 +169,20 @@ export function GameHUD() {
                   : 'border-white/15 bg-slate-950/75'
               }`}
             >
-              <Backpack className={`h-4 w-4 ${isFull ? 'text-amber-300' : 'text-emerald-400'}`} />
+              {inHarvester ? (
+                <Truck className={`h-4 w-4 ${isFull ? 'text-amber-300' : 'text-amber-400'}`} />
+              ) : (
+                <Backpack className={`h-4 w-4 ${isFull ? 'text-amber-300' : 'text-emerald-400'}`} />
+              )}
               <span className="text-xs font-medium uppercase tracking-wider text-slate-300">
-                Spalle
+                {inHarvester ? 'Cargo' : 'Spalle'}
               </span>
               <span
                 className={`font-mono text-base font-bold ${
                   isFull ? 'text-amber-300' : 'text-white'
                 }`}
               >
-                {carriedCount} / {shoulderCapacity}
+                {activeCount} / {activeCap}
               </span>
             </div>
 
@@ -120,7 +194,7 @@ export function GameHUD() {
                   ? 'border-emerald-400/70 bg-emerald-950/85 text-emerald-200 hover:bg-emerald-900/90'
                   : 'border-white/15 bg-slate-950/80 text-white hover:border-emerald-400/40 hover:bg-slate-900/90'
               }`}
-              title="Apri Potenziamenti (U)"
+              title="Apri Officina & Showroom Upgrade (U)"
             >
               <Sparkles className="h-4 w-4 text-emerald-400" />
               <span>Upgrade</span>
@@ -131,6 +205,15 @@ export function GameHUD() {
                 <span className="absolute -top-1 -right-1 h-2.5 w-2.5 rounded-full bg-emerald-400 ring-2 ring-slate-950" />
               )}
             </button>
+
+            {droneCount > 0 && (
+              <div className="hidden items-center gap-1.5 rounded-xl border border-sky-400/30 bg-slate-950/75 px-3 py-2 text-xs font-semibold text-sky-200 shadow-lg backdrop-blur-md lg:flex">
+                <Bot className="h-4 w-4 text-sky-400" />
+                <span className="font-mono">
+                  {droneCount}/{MAX_DRONES}
+                </span>
+              </div>
+            )}
           </div>
 
           {/* Center: Viral Global Forest Deforestation Progress Bar */}
@@ -156,48 +239,114 @@ export function GameHUD() {
             </div>
           </div>
 
-          {/* Right: Camera Mode, Live FPS & PC Graphics Settings */}
+          {/* Right: Mute (M), Save, Camera Mode, Live FPS & Settings */}
           <div className="pointer-events-auto flex items-center gap-2">
-            <div className="hidden items-center gap-1.5 rounded-xl border border-white/15 bg-slate-950/75 px-3 py-2 text-xs font-semibold text-slate-200 shadow-lg backdrop-blur-md xl:flex">
-              <Camera className="h-3.5 w-3.5 text-emerald-400" />
-              <span>{cameraMode === 'third' ? '3ª Persona' : '1ª Persona'}</span>
-              <kbd className="ml-1 rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-slate-300">
-                V
+            <button
+              type="button"
+              onClick={toggleAudioMuted}
+              className={`flex cursor-pointer items-center gap-1.5 rounded-xl border px-2.5 py-2 text-xs font-semibold shadow-lg backdrop-blur-md transition active:scale-[0.98] ${
+                audioMuted
+                  ? 'border-rose-400/40 bg-rose-950/70 text-rose-300'
+                  : 'border-white/15 bg-slate-950/75 text-slate-200 hover:bg-slate-900'
+              }`}
+              title="Audio Mute / Unmute (M)"
+            >
+              {audioMuted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4 text-emerald-400" />}
+              <kbd className="hidden rounded bg-slate-800 px-1 py-0.5 font-mono text-[10px] text-slate-300 sm:inline">
+                M
               </kbd>
-            </div>
+            </button>
 
-            <div className="flex items-center gap-1.5 rounded-xl border border-white/15 bg-slate-950/75 px-3 py-2 shadow-lg backdrop-blur-md">
+            <button
+              type="button"
+              onClick={handleManualSave}
+              className="flex cursor-pointer items-center gap-1.5 rounded-xl border border-white/15 bg-slate-950/75 px-2.5 py-2 text-xs font-semibold text-slate-200 shadow-lg backdrop-blur-md transition hover:border-emerald-400/40 hover:bg-slate-900 active:scale-[0.98]"
+              title="Salva Partita in Locale"
+            >
+              <Save className="h-4 w-4 text-sky-400" />
+              <span className="hidden sm:inline">{savedToast ? 'Salvato!' : 'Salva Ora'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setLegalModalOpen(true)}
+              className="flex cursor-pointer items-center gap-1.5 rounded-xl border border-white/15 bg-slate-950/75 px-2.5 py-2 text-xs font-semibold text-slate-300 shadow-lg backdrop-blur-md transition hover:border-emerald-400/40 hover:text-white active:scale-[0.98]"
+              title="Privacy, GDPR & Note Legali"
+            >
+              <ShieldCheck className="h-4 w-4 text-emerald-400" />
+            </button>
+
+            {!inHarvester && (
+              <div className="hidden items-center gap-1.5 rounded-xl border border-white/15 bg-slate-950/75 px-3 py-2 text-xs font-semibold text-slate-200 shadow-lg backdrop-blur-md 2xl:flex">
+                <Camera className="h-3.5 w-3.5 text-emerald-400" />
+                <span>{cameraMode === 'third' ? '3ª' : '1ª'}</span>
+                <kbd className="rounded bg-slate-800 px-1 py-0.5 font-mono text-[10px] text-slate-300">
+                  V
+                </kbd>
+              </div>
+            )}
+
+            <div className="flex items-center gap-1.5 rounded-xl border border-white/15 bg-slate-950/75 px-2.5 py-2 shadow-lg backdrop-blur-md">
               <Gauge className="h-4 w-4 text-sky-400" />
               <span
-                className={`font-mono text-sm font-bold ${
+                className={`font-mono text-xs font-bold sm:text-sm ${
                   fps >= 55 ? 'text-emerald-400' : fps >= 35 ? 'text-amber-400' : 'text-rose-400'
                 }`}
               >
-                {fps} FPS
+                {fps}
               </span>
             </div>
 
             <button
               type="button"
               onClick={() => setSettingsOpen(true)}
-              className="flex cursor-pointer items-center gap-2 rounded-xl border border-white/15 bg-slate-950/80 px-3.5 py-2 text-sm font-semibold text-white shadow-lg backdrop-blur-md transition hover:border-emerald-400/50 hover:bg-slate-900/90 active:scale-[0.98]"
-              title="Impostazioni Grafiche PC"
+              className="flex cursor-pointer items-center gap-1.5 rounded-xl border border-white/15 bg-slate-950/80 px-3 py-2 text-xs font-semibold text-white shadow-lg backdrop-blur-md transition hover:border-emerald-400/50 hover:bg-slate-900/90 active:scale-[0.98]"
+              title="Impostazioni Grafiche & Audio PC"
             >
               <Settings className="h-4 w-4 text-slate-200" />
-              <span className="hidden md:inline">Grafica PC</span>
+              <span className="hidden xl:inline">Impostazioni</span>
             </button>
           </div>
         </div>
 
         {/* Non-intrusive top status banners */}
-        {isFull && (
-          <div className="flex items-center gap-2 rounded-xl border border-amber-400/60 bg-amber-950/90 px-4 py-1.5 text-xs font-bold text-amber-200 shadow-xl backdrop-blur-md sm:text-sm">
-            <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400" />
-            <span>Spalle piene! Torna alla Piazzola Scarico Legna</span>
+        {storageWarning && (
+          <div className="pointer-events-auto flex items-center gap-2 rounded-xl border border-rose-400/50 bg-rose-950/90 px-4 py-1.5 text-xs font-medium text-rose-200 shadow-xl backdrop-blur-md">
+            <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400" />
+            <span>{storageWarning}</span>
+            <button
+              type="button"
+              onClick={dismissStorageWarning}
+              className="ml-1 cursor-pointer rounded p-0.5 text-rose-300 hover:bg-white/10"
+              aria-label="Chiudi avviso"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
           </div>
         )}
 
-        {nearUpgradeKiosk && (
+        {isFull && (
+          <div className="flex items-center gap-2 rounded-xl border border-amber-400/60 bg-amber-950/90 px-4 py-1.5 text-xs font-bold text-amber-200 shadow-xl backdrop-blur-md sm:text-sm">
+            <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400" />
+            <span>
+              {inHarvester
+                ? 'Cargo Harvester pieno! Passa sulla Piazzola Scarico Legna'
+                : 'Spalle piene! Torna alla Piazzola Scarico Legna'}
+            </span>
+          </div>
+        )}
+
+        {!inHarvester && nearHarvester && harvesterLevel > 0 && (
+          <div className="flex items-center gap-2 rounded-xl border border-amber-400/50 bg-slate-950/85 px-4 py-1.5 text-xs font-semibold text-amber-200 shadow-lg backdrop-blur-md">
+            <Truck className="h-4 w-4 text-amber-400" />
+            <span>
+              Premi <span className="font-mono font-bold text-white">F</span> per salire
+              sull&apos;Harvester Forestale
+            </span>
+          </div>
+        )}
+
+        {!inHarvester && nearUpgradeKiosk && (
           <div className="flex items-center gap-2 rounded-xl border border-emerald-400/50 bg-emerald-950/85 px-4 py-1.5 text-xs font-semibold text-emerald-200 shadow-lg backdrop-blur-md">
             <Sparkles className="h-3.5 w-3.5 text-emerald-400" />
             <span>
@@ -207,7 +356,7 @@ export function GameHUD() {
           </div>
         )}
 
-        {cameraMode === 'first' && !pointerLocked && (
+        {!inHarvester && cameraMode === 'first' && !pointerLocked && (
           <div className="rounded-xl border border-sky-400/35 bg-slate-950/80 px-4 py-1.5 text-xs font-medium text-sky-200 shadow-lg backdrop-blur-md">
             Clicca sullo schermo per bloccare il cursore in 1ª Persona • Premi{' '}
             <span className="font-mono font-bold text-white">V</span> per tornare in 3ª Persona
@@ -215,76 +364,105 @@ export function GameHUD() {
         )}
       </div>
 
-      {/* Screen Center: ONLY the minimalist crosshair */}
-      <div className="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2">
-        <div
-          className={`relative transition-transform duration-150 ${
-            inChopRange ? 'scale-125' : 'scale-100'
-          } ${cameraMode === 'first' ? 'h-5 w-5 opacity-95' : 'h-3.5 w-3.5 opacity-60'}`}
-        >
-          {cameraMode === 'first' && (
-            <>
-              <span
-                className={`absolute top-1/2 left-0 h-0.5 w-1.5 -translate-y-1/2 rounded shadow transition-colors ${
-                  inChopRange ? 'bg-amber-400' : 'bg-white/90'
-                }`}
-              />
-              <span
-                className={`absolute top-1/2 right-0 h-0.5 w-1.5 -translate-y-1/2 rounded shadow transition-colors ${
-                  inChopRange ? 'bg-amber-400' : 'bg-white/90'
-                }`}
-              />
-              <span
-                className={`absolute top-0 left-1/2 h-1.5 w-0.5 -translate-x-1/2 rounded shadow transition-colors ${
-                  inChopRange ? 'bg-amber-400' : 'bg-white/90'
-                }`}
-              />
-              <span
-                className={`absolute bottom-0 left-1/2 h-1.5 w-0.5 -translate-x-1/2 rounded shadow transition-colors ${
-                  inChopRange ? 'bg-amber-400' : 'bg-white/90'
-                }`}
-              />
-            </>
-          )}
-          <span
-            className={`absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full shadow transition-all ${
-              inChopRange
-                ? 'h-1.5 w-1.5 bg-amber-400 ring-2 ring-amber-400/35'
-                : 'h-1 w-1 bg-white/85'
-            }`}
-          />
+      {/* Screen Center: ONLY the minimalist crosshair (hidden while driving Harvester) */}
+      {!inHarvester && (
+        <div className="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2">
+          <div
+            className={`relative transition-transform duration-150 ${
+              inChopRange ? 'scale-125' : 'scale-100'
+            } ${cameraMode === 'first' ? 'h-5 w-5 opacity-95' : 'h-3.5 w-3.5 opacity-60'}`}
+          >
+            {cameraMode === 'first' && (
+              <>
+                <span
+                  className={`absolute top-1/2 left-0 h-0.5 w-1.5 -translate-y-1/2 rounded shadow transition-colors ${
+                    inChopRange ? 'bg-amber-400' : 'bg-white/90'
+                  }`}
+                />
+                <span
+                  className={`absolute top-1/2 right-0 h-0.5 w-1.5 -translate-y-1/2 rounded shadow transition-colors ${
+                    inChopRange ? 'bg-amber-400' : 'bg-white/90'
+                  }`}
+                />
+                <span
+                  className={`absolute top-0 left-1/2 h-1.5 w-0.5 -translate-x-1/2 rounded shadow transition-colors ${
+                    inChopRange ? 'bg-amber-400' : 'bg-white/90'
+                  }`}
+                />
+                <span
+                  className={`absolute bottom-0 left-1/2 h-1.5 w-0.5 -translate-x-1/2 rounded shadow transition-colors ${
+                    inChopRange ? 'bg-amber-400' : 'bg-white/90'
+                  }`}
+                />
+              </>
+            )}
+            <span
+              className={`absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full shadow transition-all ${
+                inChopRange
+                  ? 'h-1.5 w-1.5 bg-amber-400 ring-2 ring-amber-400/35'
+                  : 'h-1 w-1 bg-white/85'
+              }`}
+            />
+          </div>
         </div>
-      </div>
+      )}
 
-      {/* Bottom Row: Left Controls Legend + Active Tool | Right Compact Target Tree Widget */}
+      {/* Bottom Row: Left Controls Legend | Right Compact Target Tree Widget */}
       <div className="flex items-end justify-between gap-4">
         <div className="flex flex-col gap-1.5">
           <div className="inline-flex w-fit items-center gap-2 rounded-lg border border-white/10 bg-slate-950/70 px-3 py-1 text-xs text-slate-200 backdrop-blur-md">
-            <Axe className="h-3.5 w-3.5 text-amber-400" />
-            <span className="font-semibold text-white">{currentTool.name}</span>
-            <span className="text-slate-500">•</span>
-            <span className="font-mono text-[11px] text-emerald-300">
-              {currentTool.damage} dmg
-            </span>
+            {inHarvester ? (
+              <>
+                <Truck className="h-3.5 w-3.5 text-amber-400" />
+                <span className="font-semibold text-amber-300">
+                  Harvester Forestale X1 (Lv. {harvesterLevel})
+                </span>
+                <span className="text-slate-500">•</span>
+                <span className="text-[11px] text-emerald-300">Taglio Automatico Attivo</span>
+              </>
+            ) : (
+              <>
+                <Axe className="h-3.5 w-3.5 text-amber-400" />
+                <span className="font-semibold text-white">{currentTool.name}</span>
+                <span className="text-slate-500">•</span>
+                <span className="font-mono text-[11px] text-emerald-300">
+                  {currentTool.damage} dmg
+                </span>
+              </>
+            )}
           </div>
 
           <div className="rounded-xl border border-white/10 bg-slate-950/70 px-3.5 py-2 text-xs text-slate-300 backdrop-blur-md">
-            <span className="font-semibold text-emerald-400">WASD</span> Muovi
-            <span className="mx-1.5 text-slate-600">|</span>
-            <span className="font-semibold text-white">Shift</span> Corri
-            <span className="mx-1.5 text-slate-600">|</span>
-            <span className="font-semibold text-amber-300">Click Sx / F</span> Taglia
-            <span className="mx-1.5 text-slate-600">|</span>
-            <span className="font-semibold text-white">Click Dx / Q-E</span> Camera
-            <span className="mx-1.5 text-slate-600">|</span>
-            <span className="font-semibold text-emerald-300">U</span> Upgrade
-            <span className="mx-1.5 text-slate-600">|</span>
-            <span className="font-semibold text-sky-300">V</span> 1ª/3ª Persona
+            {inHarvester ? (
+              <>
+                <span className="font-semibold text-amber-300">WASD</span> Guida Cingoli
+                <span className="mx-1.5 text-slate-600">|</span>
+                <span className="font-semibold text-white">Shift</span> Turbo
+                <span className="mx-1.5 text-slate-600">|</span>
+                <span className="font-semibold text-white">Click Dx / Q-E</span> Camera
+                <span className="mx-1.5 text-slate-600">|</span>
+                <span className="font-semibold text-emerald-300">F</span> Scendi in Piedi
+              </>
+            ) : (
+              <>
+                <span className="font-semibold text-emerald-400">WASD</span> Muovi
+                <span className="mx-1.5 text-slate-600">|</span>
+                <span className="font-semibold text-amber-300">Click Sx / F</span> Taglia
+                <span className="mx-1.5 text-slate-600">|</span>
+                <span className="font-semibold text-white">Click Dx / Q-E</span> Camera
+                <span className="mx-1.5 text-slate-600">|</span>
+                <span className="font-semibold text-emerald-300">U</span> Upgrade
+                <span className="mx-1.5 text-slate-600">|</span>
+                <span className="font-semibold text-sky-300">V</span> 1ª/3ª
+                <span className="mx-1.5 text-slate-600">|</span>
+                <span className="font-semibold text-slate-200">M</span> Audio
+              </>
+            )}
           </div>
         </div>
 
         {/* Bottom-Right Compact Target Tree Widget */}
-        {targetTree && targetCfg && (
+        {!inHarvester && targetTree && targetCfg && (
           <div className="w-60 shrink-0 rounded-xl border border-emerald-400/30 bg-slate-950/85 px-3.5 py-2.5 shadow-2xl backdrop-blur-md">
             <div className="mb-1.5 flex items-center justify-between text-xs">
               <div className="flex items-center gap-1.5 font-bold text-white">
