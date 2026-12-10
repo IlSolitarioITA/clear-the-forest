@@ -11,6 +11,8 @@ import {
   Trees,
   Truck,
   Upload,
+  User,
+  X,
 } from 'lucide-react';
 import { TOTAL_TREES, type GameMode } from '../config/constants';
 import { getToolSpec } from '../config/upgrades';
@@ -44,10 +46,29 @@ export function HomePage() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [importTargetSlot, setImportTargetSlot] = useState<number>(0);
   const [confirmDeleteSlot, setConfirmDeleteSlot] = useState<number | null>(null);
-  const [newGameMode, setNewGameMode] = useState<GameMode>('classic');
   const [statusMsg, setStatusMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
+  // Dynamic "Create New Save" Modal state
+  const [creatingSlotId, setCreatingSlotId] = useState<number | null>(null);
+  const [draftSlotName, setDraftSlotName] = useState('');
+  const [draftPlayerName, setDraftPlayerName] = useState('');
+  const [draftMode, setDraftMode] = useState<GameMode>('classic');
+
   if (appScreen !== 'home') return null;
+
+  const openNewSaveModal = (slotId: number) => {
+    setCreatingSlotId(slotId);
+    setDraftSlotName(`Foresta #${slotId + 1}`);
+    setDraftPlayerName('Boscaiolo');
+    setDraftMode('classic');
+  };
+
+  const handleConfirmNewSave = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (creatingSlotId === null) return;
+    startNewGameInSlot(creatingSlotId, draftMode, draftSlotName, draftPlayerName);
+    setCreatingSlotId(null);
+  };
 
   const triggerImport = (slotId: number) => {
     setImportTargetSlot(slotId);
@@ -93,8 +114,8 @@ export function HomePage() {
           CLEAR THE <span className="text-emerald-400">FOREST</span>
         </h1>
         <p className="mt-2 max-w-xl text-sm text-slate-200/90 drop-shadow sm:text-base">
-          Abbatti 10.000 alberi tra pini, querce e sequoie giganti, potenzia motoseghe e guida
-          l&apos;Harvester con la tua squadra di droni.
+          Abbatti 10.000 alberi tra pini, querce e sequoie giganti, potenzia motoseghe, camion
+          forestali, Harvester e droni autonomi.
         </p>
       </div>
 
@@ -112,34 +133,6 @@ export function HomePage() {
           </div>
         )}
 
-        <div className="mb-3 flex flex-wrap items-center justify-center gap-2">
-          <span className="text-xs font-semibold text-slate-300">Modalità Nuova Partita:</span>
-          <div className="inline-flex rounded-xl border border-white/15 bg-slate-950/80 p-1 backdrop-blur-md">
-            <button
-              type="button"
-              onClick={() => setNewGameMode('classic')}
-              className={`cursor-pointer rounded-lg px-3 py-1 text-xs font-bold transition ${
-                newGameMode === 'classic'
-                  ? 'bg-emerald-500 text-slate-950'
-                  : 'text-slate-300 hover:text-white'
-              }`}
-            >
-              Classica (10.000 alberi)
-            </button>
-            <button
-              type="button"
-              onClick={() => setNewGameMode('total')}
-              className={`cursor-pointer rounded-lg px-3 py-1 text-xs font-bold transition ${
-                newGameMode === 'total'
-                  ? 'bg-amber-400 text-slate-950'
-                  : 'text-slate-300 hover:text-white'
-              }`}
-            >
-              Disboscamento Totale (10k Alberi + 10k Ceppi)
-            </button>
-          </div>
-        </div>
-
         <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
           {saveSlots.map((slot) => {
             const isTotal = slot.gameMode === 'total';
@@ -155,12 +148,12 @@ export function HomePage() {
                 className="flex flex-col justify-between rounded-2xl border border-white/15 bg-slate-950/80 p-5 text-white shadow-2xl backdrop-blur-md transition hover:border-emerald-400/45"
               >
                 <div>
-                  <div className="mb-3 flex items-center justify-between">
-                    <span className="text-xs font-bold tracking-wider text-emerald-400 uppercase">
-                      Slot {slot.slotId + 1}
+                  <div className="mb-2 flex items-center justify-between gap-2">
+                    <span className="truncate text-xs font-bold tracking-wider text-emerald-400 uppercase">
+                      {slot.empty ? `Slot ${slot.slotId + 1}` : slot.slotName}
                     </span>
                     {!slot.empty && (
-                      <span className="font-mono text-[11px] text-slate-400">
+                      <span className="shrink-0 font-mono text-[11px] text-slate-400">
                         {formatDate(slot.savedAt)}
                       </span>
                     )}
@@ -173,12 +166,16 @@ export function HomePage() {
                       </div>
                       <div className="text-sm font-bold text-slate-200">Slot Vuoto</div>
                       <div className="mt-1 text-xs text-slate-400">
-                        Inizia una nuova foresta da 10.000 alberi o importa un JSON
+                        Crea un nuovo salvataggio personalizzato o importa un JSON
                       </div>
                     </div>
                   ) : (
-                    <div className="space-y-3">
-                      <div className="flex items-center justify-between">
+                    <div className="space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="flex items-center gap-1 text-xs font-medium text-slate-300">
+                          <User className="h-3.5 w-3.5 text-sky-400" />
+                          {slot.playerName}
+                        </span>
                         <span
                           className={`rounded-md px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
                             isTotal
@@ -186,15 +183,13 @@ export function HomePage() {
                               : 'bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-400/30'
                           }`}
                         >
-                          {isTotal ? 'Disboscamento Totale' : 'Modalità Classica'}
+                          {isTotal ? 'Totale (20k)' : 'Classica'}
                         </span>
                       </div>
 
                       <div>
                         <div className="mb-1 flex items-center justify-between text-xs">
-                          <span className="font-semibold text-slate-300">
-                            {isTotal ? 'Progresso Totale' : 'Foresta Disboscata'}
-                          </span>
+                          <span className="font-semibold text-slate-300">Progresso</span>
                           <span className="font-mono font-bold text-emerald-400">{pct}%</span>
                         </div>
                         <div className="h-2 w-full overflow-hidden rounded-full bg-slate-800">
@@ -228,10 +223,11 @@ export function HomePage() {
                           <Axe className="h-3.5 w-3.5 shrink-0 text-amber-400" />
                           <span className="truncate">{toolName}</span>
                         </span>
-                        {slot.harvesterLevel > 0 && (
-                          <span className="ml-1 flex shrink-0 items-center gap-1 font-bold text-amber-300">
+                        {(slot.harvesterLevel > 0 || slot.truckLevel > 0) && (
+                          <span className="ml-1 flex shrink-0 items-center gap-1.5 font-bold text-amber-300">
                             <Truck className="h-3 w-3" />
-                            Lv.{slot.harvesterLevel}
+                            {slot.truckLevel > 0 ? `T${slot.truckLevel}` : ''}
+                            {slot.harvesterLevel > 0 ? ` H${slot.harvesterLevel}` : ''}
                           </span>
                         )}
                       </div>
@@ -244,11 +240,11 @@ export function HomePage() {
                   {slot.empty ? (
                     <button
                       type="button"
-                      onClick={() => startNewGameInSlot(slot.slotId, newGameMode)}
+                      onClick={() => openNewSaveModal(slot.slotId)}
                       className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-emerald-500 py-2.5 text-xs font-extrabold text-slate-950 shadow-lg transition hover:bg-emerald-400 active:scale-[0.98]"
                     >
                       <Plus className="h-4 w-4" />
-                      Nuova Partita ({newGameMode === 'total' ? 'Totale' : 'Classica'})
+                      Nuova Partita
                     </button>
                   ) : (
                     <button
@@ -336,6 +332,125 @@ export function HomePage() {
           Privacy, GDPR &amp; Note Legali
         </button>
       </div>
+
+      {/* Dynamic "Crea Nuovo Salvataggio" Modal */}
+      {creatingSlotId !== null && (
+        <div
+          onClick={() => setCreatingSlotId(null)}
+          className="fixed inset-0 z-30 flex items-center justify-center bg-slate-950/75 p-4 backdrop-blur-sm"
+        >
+          <form
+            onSubmit={handleConfirmNewSave}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-2xl border border-emerald-400/30 bg-slate-900/95 p-6 text-white shadow-2xl"
+          >
+            <div className="mb-4 flex items-center justify-between border-b border-white/10 pb-3">
+              <div>
+                <h2 className="text-lg font-bold">Nuovo Salvataggio (Slot {creatingSlotId + 1})</h2>
+                <p className="text-xs text-slate-400">
+                  Personalizza il nome della partita, il taglialegna e la sfida
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCreatingSlotId(null)}
+                className="cursor-pointer rounded-lg p-1.5 text-slate-400 hover:bg-white/10 hover:text-white"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="space-y-4">
+              <div>
+                <label className="mb-1.5 block text-xs font-semibold text-slate-300">
+                  Nome del Salvataggio
+                </label>
+                <input
+                  type="text"
+                  maxLength={32}
+                  value={draftSlotName}
+                  onChange={(e) => setDraftSlotName(e.target.value)}
+                  placeholder="Es. Valle dei Pini"
+                  className="w-full rounded-xl border border-white/15 bg-slate-950/80 px-3.5 py-2 text-sm text-white outline-none focus:border-emerald-400"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1.5 block text-xs font-semibold text-slate-300">
+                  Nome del Taglialegna
+                </label>
+                <input
+                  type="text"
+                  maxLength={24}
+                  value={draftPlayerName}
+                  onChange={(e) => setDraftPlayerName(e.target.value)}
+                  placeholder="Es. Marco"
+                  className="w-full rounded-xl border border-white/15 bg-slate-950/80 px-3.5 py-2 text-sm text-white outline-none focus:border-emerald-400"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1.5 block text-xs font-semibold text-slate-300">
+                  Modalità di Gioco
+                </label>
+                <div className="grid grid-cols-1 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setDraftMode('classic')}
+                    className={`cursor-pointer rounded-xl border p-3 text-left transition ${
+                      draftMode === 'classic'
+                        ? 'border-emerald-400 bg-emerald-500/15'
+                        : 'border-white/10 bg-slate-800/60 hover:bg-slate-800'
+                    }`}
+                  >
+                    <div className="text-xs font-bold text-emerald-300">
+                      Classica — 10.000 Alberi
+                    </div>
+                    <div className="mt-0.5 text-[11px] text-slate-300">
+                      Abbatti tutti i 10.000 alberi della vallata per completare la foresta al 100%.
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setDraftMode('total')}
+                    className={`cursor-pointer rounded-xl border p-3 text-left transition ${
+                      draftMode === 'total'
+                        ? 'border-amber-400 bg-amber-500/15'
+                        : 'border-white/10 bg-slate-800/60 hover:bg-slate-800'
+                    }`}
+                  >
+                    <div className="text-xs font-bold text-amber-300">
+                      Disboscamento Totale — 10.000 Alberi + 10.000 Ceppi
+                    </div>
+                    <div className="mt-0.5 text-[11px] text-slate-300">
+                      Sfida estrema: dopo l&apos;albero devi sradicare anche il ceppo (stessi HP
+                      dell&apos;albero originale).
+                    </div>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div className="mt-6 flex items-center justify-end gap-2 border-t border-white/10 pt-4">
+              <button
+                type="button"
+                onClick={() => setCreatingSlotId(null)}
+                className="cursor-pointer rounded-xl bg-slate-800 px-4 py-2 text-xs font-semibold text-slate-300 hover:bg-slate-700"
+              >
+                Annulla
+              </button>
+              <button
+                type="submit"
+                className="flex cursor-pointer items-center gap-1.5 rounded-xl bg-emerald-500 px-5 py-2 text-xs font-extrabold text-slate-950 transition hover:bg-emerald-400 active:scale-[0.98]"
+              >
+                <Play className="h-3.5 w-3.5 fill-current" />
+                Inizia Partita
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 }

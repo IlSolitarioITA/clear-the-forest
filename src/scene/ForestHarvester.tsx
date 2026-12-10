@@ -222,22 +222,28 @@ export function ForestHarvester() {
       };
 
       const bound = HALF_WORLD - 6.0;
-      const tryX = Math.max(-bound, Math.min(bound, worldSim.harvesterPos.x + stepX));
+      const rawX = worldSim.harvesterPos.x + stepX;
+      const rawZ = worldSim.harvesterPos.z + stepZ;
+      if (Math.abs(rawX) >= bound || Math.abs(rawZ) >= bound) {
+        store.triggerEdgeMeme();
+      }
+      const tryX = Math.max(-bound, Math.min(bound, rawX));
       if (!checkStructureBlocked(tryX, worldSim.harvesterPos.z)) {
         worldSim.harvesterPos.x = tryX;
       }
-      const tryZ = Math.max(-bound, Math.min(bound, worldSim.harvesterPos.z + stepZ));
+      const tryZ = Math.max(-bound, Math.min(bound, rawZ));
       if (!checkStructureBlocked(worldSim.harvesterPos.x, tryZ)) {
         worldSim.harvesterPos.z = tryZ;
       }
 
-      // Sync playerPos with harvester so shadows & dropoff triggers follow smoothly
+      // Sync playerPos & yaw with harvester so shadows, minimap & dropoff triggers follow smoothly
       worldSim.playerPos.copy(worldSim.harvesterPos);
+      worldSim.playerYaw = worldSim.harvesterYaw;
       audioEngine.updateHarvesterEngine(true, throttle, Math.abs(turn) > 0.05);
 
-      // Auto-Cut nearby living trees (and stumps in Total Clearing mode!) when fueled
-      const headWorldX = worldSim.harvesterPos.x + sinY * 4.2;
-      const headWorldZ = worldSim.harvesterPos.z + cosY * 4.2;
+      // Front Multi-Tree Shredder Blade (progressive working ticks, never 1-frame instant delete!)
+      const headWorldX = worldSim.harvesterPos.x + sinY * 4.3;
+      const headWorldZ = worldSim.harvesterPos.z + cosY * 4.3;
       const includeStumps = store.gameMode === 'total';
       const nearCount = hasFuel
         ? queryChoppableTargetsInRadius(
@@ -254,11 +260,13 @@ export function ForestHarvester() {
       if (nearCount > 0 && hasFuel) {
         cuttingNow = true;
         if (cutCooldownRef.current <= 0) {
-          cutCooldownRef.current = 0.13;
+          cutCooldownRef.current = 0.16;
+          // Progressive damage per tick (~40% of spec.cutDamage) so trees visibly shake & shred before falling
+          const tickDamage = Math.max(14, Math.round(spec.cutDamage * 0.42));
           const maxSimultaneous = Math.min(3, nearCount);
           for (let i = 0; i < maxSimultaneous; i++) {
             const idx = _nearbyBuf[i];
-            const res = damageTree(forest, idx, spec.cutDamage, sinY, cosY);
+            const res = damageTree(forest, idx, tickDamage, sinY, cosY);
             if (res && res.felled) {
               const cargoLogs = res.species === TreeSpecies.Redwood ? 3 : 2;
               for (let k = 0; k < cargoLogs; k++) {

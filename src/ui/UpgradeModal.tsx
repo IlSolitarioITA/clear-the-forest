@@ -13,6 +13,7 @@ import {
   Lock,
   Sparkles,
   TrendingUp,
+  Truck,
   Wrench,
   X,
 } from 'lucide-react';
@@ -23,14 +24,17 @@ import {
   getHarvesterSpec,
   getNextUpgradeCost,
   getSpeedMultiplier,
+  getTruckSpec,
   getWoodValueMultiplier,
   HARVESTER_SPECS,
   MAX_CARRY_LEVEL,
   MAX_DRONES,
   MAX_HARVESTER_LEVEL,
   MAX_SPEED_LEVEL,
+  MAX_TRUCK_LEVEL,
   MAX_VALUE_LEVEL,
   TOOL_TIERS,
+  TRUCK_SPECS,
   type UpgradeKey,
 } from '../config/upgrades';
 import { useGameStore } from '../store/gameStore';
@@ -42,7 +46,7 @@ function formatIt(n: number): string {
 
 interface CarouselEntry {
   id: ShowroomModelId;
-  kind: 'tool' | 'harvester' | 'drone';
+  kind: 'tool' | 'harvester' | 'truck' | 'drone';
   tier?: number;
   title: string;
   category: string;
@@ -59,12 +63,20 @@ const CAROUSEL_ENTRIES: readonly CarouselEntry[] = [
     description: t.shortDesc,
   })),
   {
+    id: 'machine-truck-1',
+    kind: 'truck',
+    title: 'Flotta Camion Forestali',
+    category: 'Trasporto Pesante • 3 Tier',
+    description:
+      'Camion guidabile (premi F vicino al mezzo): raccoglie tronchi a terra rispettando il peso per specie (Pino 1, Quercia 2, Sequoia 4) e ignora i ceppi.',
+  },
+  {
     id: 'machine-harvester',
     kind: 'harvester',
     title: 'Harvester Forestale X1',
     category: 'Macchina Guidabile',
     description:
-      'Abbattitrice cingolata guidabile (premi F vicino alla cabina): taglia automaticamente gli alberi a tiro con la testa idraulica e trasporta fino a 80 tronchi.',
+      'Abbattitrice cingolata con lama frontale multi-albero e carburante (Pompa / Tanica): tritura gli alberi a contatto e trasporta fino a 90 tronchi.',
   },
   {
     id: 'machine-drone',
@@ -86,6 +98,7 @@ export function UpgradeModal() {
   const speedLevel = useGameStore((s) => s.speedLevel);
   const valueLevel = useGameStore((s) => s.valueLevel);
   const harvesterLevel = useGameStore((s) => s.harvesterLevel);
+  const truckLevel = useGameStore((s) => s.truckLevel);
   const jerrycans = useGameStore((s) => s.jerrycans);
   const droneCount = useGameStore((s) => s.droneCount);
   const buyUpgrade = useGameStore((s) => s.buyUpgrade);
@@ -125,6 +138,7 @@ export function UpgradeModal() {
     speedLevel,
     valueLevel,
     harvesterLevel,
+    truckLevel,
     droneCount,
   };
 
@@ -149,6 +163,14 @@ export function UpgradeModal() {
       { label: 'Danno', value: `${spec.damage} HP` },
       { label: 'Cadenza', value: `${(1 / spec.cooldown).toFixed(1)}/s` },
       { label: 'Raggio', value: `${spec.range.toFixed(1)} m` },
+    ];
+  } else if (entry.kind === 'truck') {
+    const previewTier = Math.min(MAX_TRUCK_LEVEL, Math.max(1, truckLevel === 0 ? 1 : truckLevel));
+    const activeSpec = getTruckSpec(previewTier);
+    stats = [
+      { label: 'Tier', value: `${truckLevel} / ${MAX_TRUCK_LEVEL}` },
+      { label: 'Portata', value: `${activeSpec.maxWeight} peso` },
+      { label: 'Velocità', value: `${activeSpec.driveSpeed} m/s` },
     ];
   } else if (entry.kind === 'harvester') {
     const activeSpec =
@@ -219,7 +241,13 @@ export function UpgradeModal() {
 
   const harvesterNextCost =
     harvesterLevel < MAX_HARVESTER_LEVEL ? HARVESTER_SPECS[harvesterLevel].cost : null;
+  const truckNextCost = truckLevel < MAX_TRUCK_LEVEL ? TRUCK_SPECS[truckLevel].cost : null;
   const droneNextCost = droneCount < MAX_DRONES ? DRONE_COSTS[droneCount] : null;
+
+  const activeModelId: ShowroomModelId =
+    entry.kind === 'truck'
+      ? (`machine-truck-${Math.min(3, Math.max(1, truckLevel === 0 ? 1 : truckLevel))}` as ShowroomModelId)
+      : entry.id;
 
   return (
     <div className="fixed inset-0 z-30 flex items-center justify-center bg-slate-950/75 p-4 backdrop-blur-sm">
@@ -257,7 +285,7 @@ export function UpgradeModal() {
         {/* Top Section: Interactive 3D Carousel Showroom */}
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
           <div className="relative lg:col-span-7">
-            <ShowroomPreview3D modelId={entry.id} />
+            <ShowroomPreview3D modelId={activeModelId} />
 
             <button
               type="button"
@@ -308,6 +336,8 @@ export function UpgradeModal() {
                 <span className="inline-flex items-center gap-1.5 rounded-md bg-slate-950/80 px-2.5 py-1 text-[11px] font-semibold text-emerald-300 ring-1 ring-white/10">
                   {entry.kind === 'harvester' ? (
                     <Cpu className="h-3.5 w-3.5 text-amber-400" />
+                  ) : entry.kind === 'truck' ? (
+                    <Truck className="h-3.5 w-3.5 text-sky-400" />
                   ) : entry.kind === 'drone' ? (
                     <Bot className="h-3.5 w-3.5 text-sky-400" />
                   ) : (
@@ -323,7 +353,11 @@ export function UpgradeModal() {
                 )}
               </div>
 
-              <h3 className="text-lg font-extrabold tracking-tight text-white">{entry.title}</h3>
+              <h3 className="text-lg font-extrabold tracking-tight text-white">
+                {entry.kind === 'truck' && truckLevel > 0
+                  ? getTruckSpec(truckLevel).name
+                  : entry.title}
+              </h3>
               <p className="mt-1 text-xs leading-relaxed text-slate-300">{entry.description}</p>
 
               <div className="mt-4 grid grid-cols-3 gap-2">
@@ -390,6 +424,31 @@ export function UpgradeModal() {
                     </button>
                   )}
                 </>
+              ) : entry.kind === 'truck' ? (
+                truckNextCost === null ? (
+                  <div className="flex w-full items-center justify-center gap-2 rounded-xl border border-emerald-400/35 bg-emerald-500/15 py-2.5 text-xs font-bold text-emerald-300">
+                    <CheckCircle2 className="h-4 w-4" />
+                    Camion Pesante Gigante (180 peso — MAX)
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={money < truckNextCost}
+                    onClick={() => handleBuy('truck', entry.id)}
+                    className={`flex w-full items-center justify-between rounded-xl px-4 py-2.5 text-xs font-bold transition ${
+                      money >= truckNextCost
+                        ? 'cursor-pointer bg-sky-400 text-slate-950 hover:bg-sky-300 active:scale-[0.98]'
+                        : 'cursor-not-allowed border border-white/10 bg-slate-900/80 text-slate-500'
+                    }`}
+                  >
+                    <span>
+                      {truckLevel === 0
+                        ? `Acquista ${TRUCK_SPECS[0].name}`
+                        : `Potenzia → ${TRUCK_SPECS[truckLevel].name}`}
+                    </span>
+                    <span className="font-mono text-sm">${formatIt(truckNextCost)}</span>
+                  </button>
+                )
               ) : entry.kind === 'drone' ? (
                 droneNextCost === null ? (
                   <div className="flex w-full items-center justify-center gap-2 rounded-xl border border-emerald-400/35 bg-emerald-500/15 py-2.5 text-xs font-bold text-emerald-300">

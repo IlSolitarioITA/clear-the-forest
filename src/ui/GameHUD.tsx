@@ -27,14 +27,17 @@ import {
   SPECIES_CONFIG,
 } from '../config/constants';
 import {
+  computeLogsWeight,
   getEffectiveWoodValue,
   getHarvesterSpec,
   getNextUpgradeCost,
   getToolSpec,
+  getTruckSpec,
   MAX_DRONES,
   type UpgradeKey,
 } from '../config/upgrades';
 import { useGameStore } from '../store/gameStore';
+import { Minimap } from './Minimap';
 
 function formatItalianInt(n: number): string {
   return n.toLocaleString('it-IT');
@@ -46,6 +49,7 @@ const UPGRADE_KEYS: readonly UpgradeKey[] = [
   'speed',
   'value',
   'harvester',
+  'truck',
   'drone',
 ];
 
@@ -70,7 +74,12 @@ export function GameHUD() {
   const harvesterCargoCount = useGameStore((s) => s.harvesterCargo.length);
   const inHarvester = useGameStore((s) => s.inHarvester);
   const nearHarvester = useGameStore((s) => s.nearHarvester);
+  const truckLevel = useGameStore((s) => s.truckLevel);
+  const truckCargo = useGameStore((s) => s.truckCargo);
+  const inTruck = useGameStore((s) => s.inTruck);
+  const nearTruck = useGameStore((s) => s.nearTruck);
   const inFuelZone = useGameStore((s) => s.inFuelZone);
+  const edgeMeme = useGameStore((s) => s.edgeMeme);
   const buyJerrycan = useGameStore((s) => s.buyJerrycan);
   const useJerrycan = useGameStore((s) => s.useJerrycan);
   const droneCount = useGameStore((s) => s.droneCount);
@@ -95,6 +104,14 @@ export function GameHUD() {
 
   const [earnToast, setEarnToast] = useState<number | null>(null);
   const [savedToast, setSavedToast] = useState(false);
+  const [memeToast, setMemeToast] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!edgeMeme) return;
+    setMemeToast(edgeMeme.text);
+    const t = window.setTimeout(() => setMemeToast(null), 3800);
+    return () => window.clearTimeout(t);
+  }, [edgeMeme]);
 
   // Auto-save every 20 seconds + immediate save on tab hide / page reload (F5)
   useEffect(() => {
@@ -142,12 +159,15 @@ export function GameHUD() {
   const totalGoal = isTotalMode ? totalTrees * 2 : totalTrees;
   const totalCompleted = isTotalMode ? felledCount + stumpsClearedCount : felledCount;
   const percent = totalGoal > 0 ? (totalCompleted / totalGoal) * 100 : 0;
-  const harvesterCap = harvesterLevel > 0 ? getHarvesterSpec(harvesterLevel).cargoCapacity : 40;
-  const activeCount = inHarvester ? harvesterCargoCount : carriedCount;
-  const activeCap = inHarvester ? harvesterCap : shoulderCapacity;
+  const harvesterCap = harvesterLevel > 0 ? getHarvesterSpec(harvesterLevel).cargoCapacity : 45;
+  const truckMaxW = truckLevel > 0 ? getTruckSpec(truckLevel).maxWeight : 40;
+  const truckCurW = computeLogsWeight(truckCargo);
+  const inVehicle = inHarvester || inTruck;
+  const activeCount = inHarvester ? harvesterCargoCount : inTruck ? truckCurW : carriedCount;
+  const activeCap = inHarvester ? harvesterCap : inTruck ? truckMaxW : shoulderCapacity;
   const isFull = activeCount >= activeCap;
 
-  const inChopRange = !inHarvester && targetTree !== null;
+  const inChopRange = !inVehicle && targetTree !== null;
   const currentTool = getToolSpec(toolTier);
 
   const levels = {
@@ -156,6 +176,7 @@ export function GameHUD() {
     speedLevel,
     valueLevel,
     harvesterLevel,
+    truckLevel,
     droneCount,
   };
   const hasAffordableUpgrade = UPGRADE_KEYS.some((k) => {
@@ -199,13 +220,13 @@ export function GameHUD() {
                   : 'border-white/15 bg-slate-950/75'
               }`}
             >
-              {inHarvester ? (
+              {inVehicle ? (
                 <Truck className={`h-4 w-4 ${isFull ? 'text-amber-300' : 'text-amber-400'}`} />
               ) : (
                 <Backpack className={`h-4 w-4 ${isFull ? 'text-amber-300' : 'text-emerald-400'}`} />
               )}
               <span className="text-xs font-medium uppercase tracking-wider text-slate-300">
-                {inHarvester ? 'Cargo' : 'Spalle'}
+                {inHarvester ? 'Cargo' : inTruck ? 'Peso' : 'Spalle'}
               </span>
               <span
                 className={`font-mono text-base font-bold ${
@@ -281,11 +302,11 @@ export function GameHUD() {
                   ? 'border-rose-400/40 bg-rose-950/70 text-rose-300'
                   : 'border-white/15 bg-slate-950/75 text-slate-200 hover:bg-slate-900'
               }`}
-              title="Audio Mute / Unmute (M)"
+              title="Audio Mute / Unmute (N)"
             >
               {audioMuted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4 text-emerald-400" />}
               <kbd className="hidden rounded bg-slate-800 px-1 py-0.5 font-mono text-[10px] text-slate-300 sm:inline">
-                M
+                N
               </kbd>
             </button>
 
@@ -367,6 +388,13 @@ export function GameHUD() {
           </div>
         )}
 
+        {/* World-Edge Meme Toast */}
+        {memeToast && (
+          <div className="rounded-xl border border-amber-400/50 bg-slate-950/90 px-4 py-2 text-xs font-bold text-amber-200 shadow-2xl backdrop-blur-md sm:text-sm">
+            🌲 {memeToast}
+          </div>
+        )}
+
         {inHarvester && harvesterFuel <= 0.05 && (
           <div className="flex items-center gap-2 rounded-xl border border-rose-400/70 bg-rose-950/90 px-4 py-1.5 text-xs font-bold text-rose-200 shadow-xl backdrop-blur-md sm:text-sm">
             <Fuel className="h-4 w-4 shrink-0 animate-pulse text-rose-400" />
@@ -410,7 +438,17 @@ export function GameHUD() {
           </div>
         )}
 
-        {!inHarvester && nearHarvester && harvesterLevel > 0 && (
+        {!inVehicle && nearTruck && truckLevel > 0 && (
+          <div className="flex items-center gap-2 rounded-xl border border-sky-400/50 bg-slate-950/85 px-4 py-1.5 text-xs font-semibold text-sky-200 shadow-lg backdrop-blur-md">
+            <Truck className="h-4 w-4 text-sky-400" />
+            <span>
+              Premi <span className="font-mono font-bold text-white">F</span> per salire sul{' '}
+              {getTruckSpec(truckLevel).name}
+            </span>
+          </div>
+        )}
+
+        {!inVehicle && nearHarvester && harvesterLevel > 0 && (
           <div className="flex items-center gap-2 rounded-xl border border-amber-400/50 bg-slate-950/85 px-4 py-1.5 text-xs font-semibold text-amber-200 shadow-lg backdrop-blur-md">
             <Truck className="h-4 w-4 text-amber-400" />
             <span>
@@ -438,8 +476,8 @@ export function GameHUD() {
         )}
       </div>
 
-      {/* Screen Center: ONLY the minimalist crosshair (hidden while driving Harvester) */}
-      {!inHarvester && (
+      {/* Screen Center: ONLY the minimalist crosshair (hidden while driving) */}
+      {!inVehicle && (
         <div className="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2">
           <div
             className={`relative transition-transform duration-150 ${
@@ -534,6 +572,17 @@ export function GameHUD() {
                   Tanica [G]: {jerrycans}
                 </button>
               </>
+            ) : inTruck ? (
+              <>
+                <Truck className="h-3.5 w-3.5 text-sky-400" />
+                <span className="font-semibold text-sky-300">
+                  {getTruckSpec(truckLevel).name}
+                </span>
+                <span className="text-slate-500">•</span>
+                <span className="font-mono text-[11px] text-emerald-300">
+                  {truckCurW} / {truckMaxW} peso ({truckCargo.length} tronchi)
+                </span>
+              </>
             ) : (
               <>
                 <Axe className="h-3.5 w-3.5 text-amber-400" />
@@ -607,50 +656,61 @@ export function GameHUD() {
                 <span className="mx-1.5 text-slate-600">|</span>
                 <span className="font-semibold text-sky-300">F</span> Scendi
               </>
+            ) : inTruck ? (
+              <>
+                <span className="font-semibold text-sky-300">WASD</span> Guida Camion
+                <span className="mx-1.5 text-slate-600">|</span>
+                <span className="font-semibold text-white">Shift</span> Turbo
+                <span className="mx-1.5 text-slate-600">|</span>
+                <span className="font-semibold text-emerald-300">M</span> Mappa
+                <span className="mx-1.5 text-slate-600">|</span>
+                <span className="font-semibold text-amber-300">F</span> Scendi
+              </>
             ) : (
               <>
                 <span className="font-semibold text-emerald-400">WASD</span> Muovi
                 <span className="mx-1.5 text-slate-600">|</span>
                 <span className="font-semibold text-amber-300">Click Sx / F</span> Taglia
                 <span className="mx-1.5 text-slate-600">|</span>
-                <span className="font-semibold text-white">Click Dx / Q-E</span> Camera
-                <span className="mx-1.5 text-slate-600">|</span>
                 <span className="font-semibold text-emerald-300">U</span> Upgrade
                 <span className="mx-1.5 text-slate-600">|</span>
                 <span className="font-semibold text-sky-300">V</span> 1ª/3ª
                 <span className="mx-1.5 text-slate-600">|</span>
-                <span className="font-semibold text-slate-200">M</span> Audio
+                <span className="font-semibold text-slate-200">M</span> Mappa
               </>
             )}
           </div>
         </div>
 
-        {/* Bottom-Right Compact Target Tree Widget */}
-        {!inHarvester && targetTree && targetCfg && (
-          <div className="w-60 shrink-0 rounded-xl border border-emerald-400/30 bg-slate-950/85 px-3.5 py-2.5 shadow-2xl backdrop-blur-md">
-            <div className="mb-1.5 flex items-center justify-between text-xs">
-              <div className="flex items-center gap-1.5 font-bold text-white">
-                <Axe className="h-3.5 w-3.5 text-amber-400" />
-                <span>{targetTree.isStump ? `Ceppo di ${targetCfg.label}` : targetCfg.label}</span>
+        {/* Bottom-Right Stack: Interactive Minimap + Compact Target Tree Widget */}
+        <div className="flex flex-col items-end gap-2">
+          {!inVehicle && targetTree && targetCfg && (
+            <div className="w-60 shrink-0 rounded-xl border border-emerald-400/30 bg-slate-950/85 px-3.5 py-2.5 shadow-2xl backdrop-blur-md">
+              <div className="mb-1.5 flex items-center justify-between text-xs">
+                <div className="flex items-center gap-1.5 font-bold text-white">
+                  <Axe className="h-3.5 w-3.5 text-amber-400" />
+                  <span>{targetTree.isStump ? `Ceppo di ${targetCfg.label}` : targetCfg.label}</span>
+                </div>
+                <span className="font-mono font-semibold text-emerald-300">
+                  {targetTree.hp} / {targetTree.maxHp} HP
+                </span>
               </div>
-              <span className="font-mono font-semibold text-emerald-300">
-                {targetTree.hp} / {targetTree.maxHp} HP
-              </span>
+              <div className="h-2 w-full overflow-hidden rounded-full bg-slate-800">
+                <div
+                  className="h-full rounded-full bg-gradient-to-r from-amber-500 to-emerald-400 transition-[width] duration-100"
+                  style={{ width: `${targetHpPct}%` }}
+                />
+              </div>
+              <div className="mt-1.5 flex items-center justify-between text-[11px] text-slate-400">
+                <span>[Click Sx / F] Taglia</span>
+                <span className="font-mono font-semibold text-amber-300">
+                  ${targetValue}/tronco
+                </span>
+              </div>
             </div>
-            <div className="h-2 w-full overflow-hidden rounded-full bg-slate-800">
-              <div
-                className="h-full rounded-full bg-gradient-to-r from-amber-500 to-emerald-400 transition-[width] duration-100"
-                style={{ width: `${targetHpPct}%` }}
-              />
-            </div>
-            <div className="mt-1.5 flex items-center justify-between text-[11px] text-slate-400">
-              <span>[Click Sx / F] Taglia</span>
-              <span className="font-mono font-semibold text-amber-300">
-                ${targetValue}/tronco
-              </span>
-            </div>
-          </div>
-        )}
+          )}
+          <Minimap />
+        </div>
       </div>
     </div>
   );

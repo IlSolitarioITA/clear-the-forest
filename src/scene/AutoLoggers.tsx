@@ -14,7 +14,7 @@ import { MAX_DRONES } from '../config/upgrades';
 import { audioEngine } from '../engine/audioEngine';
 import { damageTree, getForestData, type ForestData } from '../engine/forestData';
 import { getTerrainHeight } from '../engine/terrainMath';
-import { spawnFlyingLog } from '../engine/worldSim';
+import { spawnFlyingLog, worldSim } from '../engine/worldSim';
 import { useGameStore } from '../store/gameStore';
 
 type DronePhase = 'seeking' | 'chopping' | 'returning';
@@ -41,6 +41,13 @@ const _quat = new THREE.Quaternion();
 const _euler = new THREE.Euler();
 const _scale = new THREE.Vector3();
 
+function isTargetValid(forest: ForestData, idx: number, includeStumps: boolean): boolean {
+  if (idx < 0 || idx >= forest.count) return false;
+  if (forest.hp[idx] <= 0) return false;
+  const st = forest.state[idx];
+  return st === TreeState.Alive || (includeStumps && st === TreeState.Stump);
+}
+
 function pickNearestAvailableTarget(
   forest: ForestData,
   fromX: number,
@@ -52,8 +59,7 @@ function pickNearestAvailableTarget(
   let bestDistSq = Infinity;
 
   for (let i = 0; i < forest.count; i++) {
-    const st = forest.state[i];
-    if (st !== TreeState.Alive && !(includeStumps && st === TreeState.Stump)) continue;
+    if (!isTargetValid(forest, i, includeStumps)) continue;
     if (claimed.has(i)) continue;
     const dx = forest.posX[i] - fromX;
     const dz = forest.posZ[i] - fromZ;
@@ -139,10 +145,8 @@ export function AutoLoggers() {
       let showBeam = false;
 
       if (a.phase === 'seeking') {
-        const curSt = a.targetTreeIdx >= 0 ? forest.state[a.targetTreeIdx] : TreeState.Cleared;
-        const validTarget =
-          curSt === TreeState.Alive || (includeStumps && curSt === TreeState.Stump);
-        if (!validTarget) {
+        // Strict anti-bug validation: detach immediately if another entity already felled the tree
+        if (!isTargetValid(forest, a.targetTreeIdx, includeStumps)) {
           a.targetTreeIdx = pickNearestAvailableTarget(forest, a.x, a.z, includeStumps, claimed);
           if (a.targetTreeIdx >= 0) claimed.add(a.targetTreeIdx);
         }
@@ -165,10 +169,7 @@ export function AutoLoggers() {
           }
         }
       } else if (a.phase === 'chopping') {
-        const curSt = a.targetTreeIdx >= 0 ? forest.state[a.targetTreeIdx] : TreeState.Cleared;
-        const validTarget =
-          curSt === TreeState.Alive || (includeStumps && curSt === TreeState.Stump);
-        if (!validTarget) {
+        if (!isTargetValid(forest, a.targetTreeIdx, includeStumps)) {
           a.targetTreeIdx = -1;
           a.phase = 'seeking';
         } else {
@@ -180,12 +181,21 @@ export function AutoLoggers() {
           a.chopTimer -= dt;
           if (a.chopTimer <= 0) {
             a.chopTimer = DRONE_CHOP_INTERVAL;
-            const res = damageTree(forest, a.targetTreeIdx, DRONE_DAMAGE, tx - a.x, tz - a.z);
-            if (res && (res.felled || res.stumpCleared)) {
-              audioEngine.playDroneCutPulse();
-              a.carriedSpecies = res.species;
+            // Re-verify alive & hp > 0 right before applying damage
+            if (!isTargetValid(forest, a.targetTreeIdx, includeStumps)) {
               a.targetTreeIdx = -1;
-              a.phase = 'returning';
+              a.phase = 'seeking';
+            } else {
+              const res = damageTree(forest, a.targetTreeIdx, DRONE_DAMAGE, tx - a.x, tz - a.z);
+              if (!res) {
+                a.targetTreeIdx = -1;
+                a.phase = 'seeking';
+              } else if (res.felled || res.stumpCleared) {
+                audioEngine.playDroneCutPulse();
+                a.carriedSpecies = res.species;
+                a.targetTreeIdx = -1;
+                a.phase = 'returning';
+              }
             }
           }
         }
@@ -217,9 +227,12 @@ export function AutoLoggers() {
         }
       }
 
-      // Smooth hover altitude over local terrain
+      // Smooth hover altitude over local terrain + sync live coords for Minimap
       const desiredY = getTerrainHeight(a.x, a.z) + 3.1 + Math.sin(t * 3.4 + i * 1.7) * 0.28;
       a.y += (desiredY - a.y) * Math.min(1, dt * 6);
+      worldSim.dronePositions[i].active = true;
+      worldSim.dronePositions[i].x = a.x;
+      worldSim.dronePositions[i].z = a.z;
 
       if (group) {
         group.position.set(a.x, a.y, a.z);
@@ -252,6 +265,7 @@ export function AutoLoggers() {
     if (carriedMesh) {
       for (let j = count; j < MAX_DRONES; j++) {
         carriedMesh.setMatrixAt(j, _zeroMatrix);
+        worldSim.dronePositions[j].active = false;
       }
       carriedMesh.instanceMatrix.needsUpdate = true;
       if (carriedMesh.instanceColor) carriedMesh.instanceColor.needsUpdate = true;

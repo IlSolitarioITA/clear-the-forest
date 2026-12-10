@@ -1,6 +1,6 @@
 import { SPECIES_CONFIG, TreeSpecies } from './constants';
 
-export type UpgradeKey = 'carry' | 'tool' | 'speed' | 'value' | 'harvester' | 'drone';
+export type UpgradeKey = 'carry' | 'tool' | 'speed' | 'value' | 'harvester' | 'truck' | 'drone';
 
 export const CARRY_CAPACITY_LEVELS = [4, 7, 11, 16, 22, 30, 40] as const;
 export const CARRY_UPGRADE_COSTS = [45, 130, 320, 720, 1550, 3200] as const;
@@ -123,6 +123,60 @@ export const HARVESTER_SPECS: readonly HarvesterLevelSpec[] = [
 ] as const;
 export const MAX_HARVESTER_LEVEL = HARVESTER_SPECS.length;
 
+export interface TruckTierSpec {
+  level: number;
+  name: string;
+  shortDesc: string;
+  maxWeight: number; // Pine=1, Oak=2, Redwood=4
+  driveSpeed: number;
+  pickupRadius: number;
+  cost: number;
+}
+
+export const TRUCK_SPECS: readonly TruckTierSpec[] = [
+  {
+    level: 1,
+    name: 'Camion Leggero 4×4',
+    shortDesc: 'Agile camioncino forestale (40 peso: 40 Pini / 20 Querce / 10 Sequoie)',
+    maxWeight: 40,
+    driveSpeed: 13.5,
+    pickupRadius: 3.6,
+    cost: 950,
+  },
+  {
+    level: 2,
+    name: 'Camion Medio 6×6',
+    shortDesc: 'Pianale rinforzato a 6 ruote (90 peso) per grandi carichi di Querce',
+    maxWeight: 90,
+    driveSpeed: 15.5,
+    pickupRadius: 4.3,
+    cost: 2600,
+  },
+  {
+    level: 3,
+    name: 'Camion Pesante Gigante',
+    shortDesc: 'Colosso 8×8 da legname (180 peso): svuota interi settori di Sequoie',
+    maxWeight: 180,
+    driveSpeed: 17.5,
+    pickupRadius: 5.0,
+    cost: 6200,
+  },
+] as const;
+export const MAX_TRUCK_LEVEL = TRUCK_SPECS.length;
+
+export function getTruckSpec(level: number): TruckTierSpec {
+  const idx = Math.max(0, Math.min(TRUCK_SPECS.length - 1, level - 1));
+  return TRUCK_SPECS[idx];
+}
+
+export function computeLogsWeight(logs: readonly TreeSpecies[]): number {
+  let w = 0;
+  for (let i = 0; i < logs.length; i++) {
+    w += SPECIES_CONFIG[logs[i]].logWeight;
+  }
+  return w;
+}
+
 export const DRONE_COSTS = [650, 1400, 2800, 5200, 9200, 16000] as const;
 export const MAX_DRONES = DRONE_COSTS.length;
 
@@ -191,6 +245,7 @@ export function getNextUpgradeCost(
     speedLevel: number;
     valueLevel: number;
     harvesterLevel: number;
+    truckLevel: number;
     droneCount: number;
   }
 ): number | null {
@@ -207,6 +262,8 @@ export function getNextUpgradeCost(
       return levels.harvesterLevel < MAX_HARVESTER_LEVEL
         ? HARVESTER_SPECS[levels.harvesterLevel].cost
         : null;
+    case 'truck':
+      return levels.truckLevel < MAX_TRUCK_LEVEL ? TRUCK_SPECS[levels.truckLevel].cost : null;
     case 'drone':
       return levels.droneCount < MAX_DRONES ? DRONE_COSTS[levels.droneCount] : null;
   }

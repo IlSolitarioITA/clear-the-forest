@@ -289,17 +289,17 @@ export function FallingAndLogs() {
               log.vz *= clampScale;
             }
 
-            // Smoothly orient log axis perpendicular to downhill velocity so it rolls sideways cleanly
-            if (spd > 0.35) {
+            // Smoothly align log's geometric cylinder axis (local X) perpendicular to downhill velocity (+Z)
+            if (spd > 0.25) {
               const rollYaw = Math.atan2(log.vx, log.vz);
-              log.rotY += shortestAngleDiff(rollYaw, log.rotY) * Math.min(1, dt * 4.5);
+              log.rotY += shortestAngleDiff(rollYaw, log.rotY) * Math.min(1, dt * 5.0);
             }
           } else {
             // Flat ground: coast briefly with momentum, then stop cleanly without endless sliding
-            const flatDamp = Math.max(0, 1 - dt * 3.6);
+            const flatDamp = Math.max(0, 1 - dt * 3.8);
             log.vx *= flatDamp;
             log.vz *= flatDamp;
-            if (Math.hypot(log.vx, log.vz) < 0.09) {
+            if (Math.hypot(log.vx, log.vz) < 0.08) {
               log.vx = 0;
               log.vz = 0;
             }
@@ -307,8 +307,8 @@ export function FallingAndLogs() {
         }
 
         const horizSpeed = Math.hypot(log.vx, log.vz);
-        if (horizSpeed > 0.01) {
-          // Angular rotation coherent with physical log radius (omega = v / r)
+        if (horizSpeed > 0.015) {
+          // Physical cylinder rolling around its own X axis proportional to distance / radius
           log.rollAngle += (horizSpeed / logRadius) * dt;
         }
 
@@ -328,9 +328,11 @@ export function FallingAndLogs() {
           }
         }
 
+        // Pure quaternion composition: yaw aligns cylinder perpendicular to slope, then roll around local X axis
         _pos.set(log.x, log.y, log.z);
-        _euler.set(log.rollAngle, log.rotY, 0);
-        _quat.setFromEuler(_euler);
+        _qYaw.setFromAxisAngle(_axisY, log.rotY);
+        _qRoll.setFromAxisAngle(_axisX, log.rollAngle);
+        _quat.copy(_qYaw).multiply(_qRoll);
         _scale.set(sx, sy, sz);
         _mat.compose(_pos, _quat, _scale);
 

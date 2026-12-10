@@ -89,6 +89,14 @@ export const worldSim = {
   harvesterYaw: 0.45,
   harvesterSpawned: false,
 
+  // Drivable Forest Truck spatial state
+  truckPos: new THREE.Vector3(12.8, 0, 9.5),
+  truckYaw: -0.6,
+  truckSpawned: false,
+
+  // Live drone positions for Minimap rendering (zero React state)
+  dronePositions: Array.from({ length: 6 }, () => ({ active: false, x: 0, z: 0 })),
+
   // Trees whose chunk InstancedMesh needs immediate update (felled -> stump, or stump -> cleared)
   felledQueue: [] as number[],
   clearedQueue: [] as number[],

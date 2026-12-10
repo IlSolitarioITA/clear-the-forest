@@ -218,6 +218,18 @@ export function resolvePlayerCollisions(
       });
     }
 
+    // 2c. Parked Forest Truck solid OBB collider
+    if (worldSim.truckSpawned) {
+      resolveCircleBox(pos, playerRadius, {
+        id: 'truck-parked',
+        cx: worldSim.truckPos.x,
+        cz: worldSim.truckPos.z,
+        hx: 1.4,
+        hz: 2.85,
+        rotY: worldSim.truckYaw,
+      });
+    }
+
     // 3. Standing trees & 3D stumps
     for (let i = 0; i < treeCount; i++) {
       const idx = _treeQueryBuf[i];

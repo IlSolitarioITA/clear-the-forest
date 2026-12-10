@@ -5,6 +5,7 @@ import {
   JERRYCAN_FUEL_AMOUNT,
   MAX_JERRYCANS,
   PUMP_COST_PER_LITER,
+  SPECIES_CONFIG,
   TOTAL_TREES,
   TreeSpecies,
   type CameraMode,
@@ -13,8 +14,10 @@ import {
 } from '../config/constants';
 import {
   CARRY_CAPACITY_LEVELS,
+  computeLogsWeight,
   getHarvesterSpec,
   getNextUpgradeCost,
+  getTruckSpec,
   type UpgradeKey,
 } from '../config/upgrades';
 import { audioEngine } from '../engine/audioEngine';
@@ -73,6 +76,8 @@ function resetDynamicWorldPools() {
   worldSim.playerYaw = Math.PI;
   worldSim.harvesterPos.set(-11.5, 0, 11.5);
   worldSim.harvesterYaw = 0.45;
+  worldSim.truckPos.set(12.8, 0, 9.5);
+  worldSim.truckYaw = -0.6;
   worldSim.felledQueue.length = 0;
   worldSim.clearedQueue.length = 0;
   worldSim.shakingTrees.clear();
@@ -85,9 +90,13 @@ function resetDynamicWorldPools() {
 interface GameState {
   appScreen: AppScreen;
   activeSlotId: number;
+  slotName: string;
+  playerName: string;
   gameMode: GameMode;
   saveSlots: SaveSlotSummary[];
   forestRevision: number;
+  minimapExpanded: boolean;
+  edgeMeme: { text: string; id: number } | null;
 
   money: number;
   carriedLogs: TreeSpecies[];
@@ -108,6 +117,10 @@ interface GameState {
   inHarvester: boolean;
   nearHarvester: boolean;
   inFuelZone: boolean;
+  truckLevel: number; // 0..3
+  truckCargo: TreeSpecies[];
+  inTruck: boolean;
+  nearTruck: boolean;
   droneCount: number;
   felledCount: number;
   stumpsClearedCount: number;
@@ -129,11 +142,18 @@ interface GameState {
 
   refreshSaveSlots: () => void;
   loadSlot: (slotId: number) => void;
-  startNewGameInSlot: (slotId: number, mode?: GameMode) => void;
+  startNewGameInSlot: (
+    slotId: number,
+    mode?: GameMode,
+    slotName?: string,
+    playerName?: string
+  ) => void;
   deleteSlot: (slotId: number) => void;
   exportSlot: (slotId: number) => void;
   importIntoSlot: (slotId: number, jsonText: string) => { ok: boolean; error?: string };
   returnToHome: () => void;
+  toggleMinimapExpanded: () => void;
+  triggerEdgeMeme: () => void;
 
   setSettingsOpen: (open: boolean) => void;
   setUpgradeModalOpen: (open: boolean) => void;
@@ -141,6 +161,8 @@ interface GameState {
   setNearUpgradeKiosk: (near: boolean) => void;
   setNearHarvester: (near: boolean) => void;
   setInHarvester: (driving: boolean) => void;
+  setNearTruck: (near: boolean) => void;
+  setInTruck: (driving: boolean) => void;
   setInFuelZone: (inZone: boolean) => void;
   setToolHeatState: (heat: number, overheated: boolean) => void;
   setAxeStaminaState: (stamina: number, exhausted: boolean) => void;
@@ -164,6 +186,8 @@ interface GameState {
   popCarriedLog: () => TreeSpecies | null;
   pushHarvesterLog: (species: TreeSpecies) => boolean;
   popHarvesterLog: () => TreeSpecies | null;
+  pushTruckLog: (species: TreeSpecies) => boolean;
+  popTruckLog: () => TreeSpecies | null;
   buyUpgrade: (key: UpgradeKey) => boolean;
   equipToolTier: (tier: number) => void;
   saveGame: () => boolean;
@@ -173,7 +197,16 @@ interface GameState {
 }
 
 let earnCounter = 0;
+let memeCounter = 0;
+let lastMemeMs = 0;
 let lastActionSaveMs = 0;
+
+const EDGE_MEMES = [
+  'Il tuo lavoro non è ancora finito… dove pensi di andare?',
+  'Ci sono ancora alberi da abbattere qui dentro! Torna indietro, boscaiolo!',
+  'Oltre questo confine c’è solo il vuoto… e la segheria ti aspetta!',
+  'Fuga respinta! La foresta da 10.000 alberi non si taglia da sola.',
+] as const;
 
 function scheduleActionSave(saveFn: () => boolean) {
   const now = Date.now();
@@ -185,6 +218,8 @@ function scheduleActionSave(saveFn: () => boolean) {
 
 function extractSaveFields(s: GameState) {
   return {
+    slotName: s.slotName,
+    playerName: s.playerName,
     gameMode: s.gameMode,
     felledCount: s.felledCount,
     stumpsClearedCount: s.stumpsClearedCount,
@@ -197,9 +232,11 @@ function extractSaveFields(s: GameState) {
     harvesterLevel: s.harvesterLevel,
     harvesterFuel: s.harvesterFuel,
     jerrycans: s.jerrycans,
+    truckLevel: s.truckLevel,
     droneCount: s.droneCount,
     carriedLogs: s.carriedLogs,
     harvesterCargo: s.harvesterCargo,
+    truckCargo: s.truckCargo,
     audioVolume: s.audioVolume,
     audioMuted: s.audioMuted,
     graphics: s.graphics,
@@ -209,9 +246,13 @@ function extractSaveFields(s: GameState) {
 export const useGameStore = create<GameState>((set, get) => ({
   appScreen: bootSavedData ? 'playing' : 'home',
   activeSlotId: bootSessionSlot ?? 0,
+  slotName: bootSavedData ? bootSavedData.slotName : 'Foresta #1',
+  playerName: bootSavedData ? bootSavedData.playerName : 'Boscaiolo',
   gameMode: bootSavedData ? bootSavedData.gameMode : 'classic',
   saveSlots: typeof window !== 'undefined' ? listSaveSlots() : [],
   forestRevision: 0,
+  minimapExpanded: false,
+  edgeMeme: null,
 
   money: bootSavedData ? bootSavedData.money : 0,
   carriedLogs: bootSavedData ? bootSavedData.carriedLogs : [],
@@ -232,6 +273,10 @@ export const useGameStore = create<GameState>((set, get) => ({
   inHarvester: false,
   nearHarvester: false,
   inFuelZone: false,
+  truckLevel: bootSavedData ? bootSavedData.truckLevel : 0,
+  truckCargo: bootSavedData ? bootSavedData.truckCargo : [],
+  inTruck: false,
+  nearTruck: false,
   droneCount: bootSavedData ? bootSavedData.droneCount : 0,
   felledCount: bootForestCounts.felledCount,
   stumpsClearedCount: bootForestCounts.stumpsClearedCount,
@@ -273,6 +318,8 @@ export const useGameStore = create<GameState>((set, get) => ({
     set((s) => ({
       appScreen: 'playing',
       activeSlotId: slotId,
+      slotName: data.slotName,
+      playerName: data.playerName,
       gameMode: data.gameMode,
       forestRevision: s.forestRevision + 1,
       money: data.money,
@@ -294,6 +341,10 @@ export const useGameStore = create<GameState>((set, get) => ({
       inHarvester: false,
       nearHarvester: false,
       inFuelZone: false,
+      truckLevel: data.truckLevel,
+      truckCargo: data.truckCargo,
+      inTruck: false,
+      nearTruck: false,
       droneCount: data.droneCount,
       felledCount: felled,
       stumpsClearedCount: stumps,
@@ -309,15 +360,20 @@ export const useGameStore = create<GameState>((set, get) => ({
     }));
   },
 
-  startNewGameInSlot: (slotId, mode = 'classic') => {
+  startNewGameInSlot: (slotId, mode = 'classic', customSlotName, customPlayerName) => {
     audioEngine.unlock();
     resetDynamicWorldPools();
     setSessionActiveSlot(slotId);
     applyForestBitmasks('', '');
 
+    const cleanSlot = customSlotName?.trim().slice(0, 32) || `Foresta #${slotId + 1}`;
+    const cleanPlayer = customPlayerName?.trim().slice(0, 24) || 'Boscaiolo';
+
     set((s) => ({
       appScreen: 'playing',
       activeSlotId: slotId,
+      slotName: cleanSlot,
+      playerName: cleanPlayer,
       gameMode: mode,
       forestRevision: s.forestRevision + 1,
       money: 0,
@@ -339,6 +395,10 @@ export const useGameStore = create<GameState>((set, get) => ({
       inHarvester: false,
       nearHarvester: false,
       inFuelZone: false,
+      truckLevel: 0,
+      truckCargo: [],
+      inTruck: false,
+      nearTruck: false,
       droneCount: 0,
       felledCount: 0,
       stumpsClearedCount: 0,
@@ -384,12 +444,23 @@ export const useGameStore = create<GameState>((set, get) => ({
     set({
       appScreen: 'home',
       inHarvester: false,
+      inTruck: false,
       settingsOpen: false,
       upgradeModalOpen: false,
       legalModalOpen: false,
       targetTree: null,
       saveSlots: listSaveSlots(),
     });
+  },
+  toggleMinimapExpanded: () => set((s) => ({ minimapExpanded: !s.minimapExpanded })),
+  triggerEdgeMeme: () => {
+    const now = Date.now();
+    if (now - lastMemeMs < 6000) return;
+    lastMemeMs = now;
+    const text = EDGE_MEMES[memeCounter % EDGE_MEMES.length];
+    memeCounter += 1;
+    audioEngine.playWarningBeep();
+    set({ edgeMeme: { text, id: memeCounter } });
   },
 
   setSettingsOpen: (open) => {
@@ -425,7 +496,17 @@ export const useGameStore = create<GameState>((set, get) => ({
     if (inHarvester && document.pointerLockElement) {
       document.exitPointerLock?.();
     }
-    set({ inHarvester, ...(inHarvester ? { targetTree: null } : { inFuelZone: false }) });
+    set({
+      inHarvester,
+      ...(inHarvester ? { inTruck: false, targetTree: null } : { inFuelZone: false }),
+    });
+  },
+  setNearTruck: (nearTruck) => set({ nearTruck }),
+  setInTruck: (inTruck) => {
+    if (inTruck && document.pointerLockElement) {
+      document.exitPointerLock?.();
+    }
+    set({ inTruck, ...(inTruck ? { inHarvester: false, targetTree: null } : {}) });
   },
   setInFuelZone: (inFuelZone) => set({ inFuelZone }),
   setToolHeatState: (toolHeat, toolOverheated) => set({ toolHeat, toolOverheated }),
@@ -560,6 +641,24 @@ export const useGameStore = create<GameState>((set, get) => ({
     set({ harvesterCargo: state.harvesterCargo.slice(0, -1) });
     return popped;
   },
+  pushTruckLog: (species) => {
+    const state = get();
+    if (state.truckLevel <= 0) return false;
+    const maxW = getTruckSpec(state.truckLevel).maxWeight;
+    const curW = computeLogsWeight(state.truckCargo);
+    if (curW + SPECIES_CONFIG[species].logWeight > maxW) return false;
+    audioEngine.playLogPickup();
+    set({ truckCargo: [...state.truckCargo, species] });
+    return true;
+  },
+  popTruckLog: () => {
+    const state = get();
+    if (state.truckCargo.length === 0) return null;
+    audioEngine.playLogOffload();
+    const popped = state.truckCargo[state.truckCargo.length - 1];
+    set({ truckCargo: state.truckCargo.slice(0, -1) });
+    return popped;
+  },
   buyUpgrade: (key) => {
     const s = get();
     const cost = getNextUpgradeCost(key, {
@@ -568,6 +667,7 @@ export const useGameStore = create<GameState>((set, get) => ({
       speedLevel: s.speedLevel,
       valueLevel: s.valueLevel,
       harvesterLevel: s.harvesterLevel,
+      truckLevel: s.truckLevel,
       droneCount: s.droneCount,
     });
     if (cost === null || s.money < cost) return false;
@@ -602,6 +702,11 @@ export const useGameStore = create<GameState>((set, get) => ({
       set({
         money: s.money - cost,
         harvesterLevel: s.harvesterLevel + 1,
+      });
+    } else if (key === 'truck') {
+      set({
+        money: s.money - cost,
+        truckLevel: s.truckLevel + 1,
       });
     } else if (key === 'drone') {
       set({

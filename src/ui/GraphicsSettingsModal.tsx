@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import {
   Download,
   Gauge,
+  Home,
   Monitor,
   RotateCcw,
   Save,
@@ -42,6 +43,7 @@ export function GraphicsSettingsModal() {
   const exportSave = useGameStore((s) => s.exportSave);
   const importSaveJson = useGameStore((s) => s.importSaveJson);
   const resetGame = useGameStore((s) => s.resetGame);
+  const returnToHome = useGameStore((s) => s.returnToHome);
   const fps = useGameStore((s) => s.fps);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -347,24 +349,34 @@ export function GraphicsSettingsModal() {
           </div>
         </div>
 
-        {/* Footer with Privacy & GDPR button */}
-        <div className="mt-5 flex items-center justify-between border-t border-white/10 pt-4">
+        {/* Footer with Privacy & Return to Home button */}
+        <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-4">
           <button
             type="button"
             onClick={() => setLegalModalOpen(true)}
             className="flex cursor-pointer items-center gap-1.5 text-xs font-medium text-slate-400 transition hover:text-emerald-300"
           >
             <ShieldCheck className="h-4 w-4 text-emerald-400" />
-            Privacy, GDPR &amp; Note Legali
+            Privacy &amp; GDPR
           </button>
 
-          <button
-            type="button"
-            onClick={closeModal}
-            className="cursor-pointer rounded-xl bg-emerald-500 px-5 py-2 text-sm font-bold text-slate-950 transition hover:bg-emerald-400 active:scale-[0.98]"
-          >
-            Applica e Chiudi
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={returnToHome}
+              className="flex cursor-pointer items-center gap-1.5 rounded-xl bg-slate-800 px-3.5 py-2 text-xs font-bold text-slate-200 transition hover:bg-slate-700"
+            >
+              <Home className="h-3.5 w-3.5 text-emerald-400" />
+              Torna alla Home
+            </button>
+            <button
+              type="button"
+              onClick={closeModal}
+              className="cursor-pointer rounded-xl bg-emerald-500 px-4 py-2 text-xs font-bold text-slate-950 transition hover:bg-emerald-400 active:scale-[0.98]"
+            >
+              Applica
+            </button>
+          </div>
         </div>
       </div>
     </div>

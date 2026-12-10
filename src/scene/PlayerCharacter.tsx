@@ -93,6 +93,7 @@ export function PlayerCharacter() {
   const lastTargetKeyRef = useRef<string>('');
   const lastNearKioskRef = useRef(false);
   const lastNearHarvesterRef = useRef(false);
+  const lastNearTruckRef = useRef(false);
   const toolHeatRef = useRef(0);
   const toolOverheatedRef = useRef(false);
   const lastSyncedHeatRef = useRef(-1);
@@ -292,7 +293,12 @@ export function PlayerCharacter() {
       audioEngine.unlock();
       const state = useGameStore.getState();
 
-      if (e.code === 'KeyM' && !e.repeat) {
+      if (e.code === 'KeyM' && !e.repeat && !state.settingsOpen && !state.upgradeModalOpen && !state.legalModalOpen) {
+        state.toggleMinimapExpanded();
+        return;
+      }
+
+      if (e.code === 'KeyN' && !e.repeat) {
         state.toggleAudioMuted();
         return;
       }
@@ -317,11 +323,25 @@ export function PlayerCharacter() {
         return;
       }
 
-      if (state.settingsOpen || state.upgradeModalOpen || state.legalModalOpen || state.inHarvester) return;
+      if (
+        state.settingsOpen ||
+        state.upgradeModalOpen ||
+        state.legalModalOpen ||
+        state.inHarvester ||
+        state.inTruck
+      ) {
+        return;
+      }
 
       if (e.code === 'KeyF' && !e.repeat && state.nearHarvester && state.harvesterLevel > 0) {
         clearInputs();
         state.setInHarvester(true);
+        return;
+      }
+
+      if (e.code === 'KeyF' && !e.repeat && state.nearTruck && state.truckLevel > 0) {
+        clearInputs();
+        state.setInTruck(true);
         return;
       }
 
@@ -359,7 +379,15 @@ export function PlayerCharacter() {
     const onMouseDown = (e: MouseEvent) => {
       audioEngine.unlock();
       const state = useGameStore.getState();
-      if (state.settingsOpen || state.upgradeModalOpen || state.legalModalOpen || state.inHarvester) return;
+      if (
+        state.settingsOpen ||
+        state.upgradeModalOpen ||
+        state.legalModalOpen ||
+        state.inHarvester ||
+        state.inTruck
+      ) {
+        return;
+      }
       if (e.target !== canvas) return;
 
       if (state.cameraMode === 'first' && document.pointerLockElement !== canvas) {
@@ -454,8 +482,8 @@ export function PlayerCharacter() {
     const keys = keysRef.current;
     const modalOpen = store.settingsOpen || store.upgradeModalOpen || store.legalModalOpen;
 
-    // If driving the Harvester, hide on-foot character & let ForestHarvester control camera/movement
-    if (store.inHarvester) {
+    // If driving Harvester or Truck, hide on-foot character & let vehicle control camera/movement
+    if (store.inHarvester || store.inTruck) {
       keys.clear();
       mouseDownLeftRef.current = false;
       mouseDownRightRef.current = false;
@@ -519,6 +547,11 @@ export function PlayerCharacter() {
     // Resolve all solid collisions (Sawmill walls/pillars/conveyor/bin, Drop-off sign, Log Stack, Kiosk, Trees & Stumps)
     resolvePlayerCollisions(worldSim.playerPos, 0.42, forest);
 
+    // Trigger ironic meme toast if player hits the outer map boundary (±246m)
+    if (Math.abs(worldSim.playerPos.x) >= 245.5 || Math.abs(worldSim.playerPos.z) >= 245.5) {
+      store.triggerEdgeMeme();
+    }
+
     // Upgrade Kiosk proximity check (updates Zustand only on boolean flip)
     const kioskDistSq =
       (worldSim.playerPos.x - KIOSK_X) ** 2 + (worldSim.playerPos.z - KIOSK_Z) ** 2;
@@ -537,6 +570,17 @@ export function PlayerCharacter() {
     if (nearHarv !== lastNearHarvesterRef.current) {
       lastNearHarvesterRef.current = nearHarv;
       store.setNearHarvester(nearHarv);
+    }
+
+    // Parked Truck proximity check
+    const truckDistSq = worldSim.truckSpawned
+      ? (worldSim.playerPos.x - worldSim.truckPos.x) ** 2 +
+        (worldSim.playerPos.z - worldSim.truckPos.z) ** 2
+      : Infinity;
+    const nearTruckNow = truckDistSq <= 5.4 * 5.4;
+    if (nearTruckNow !== lastNearTruckRef.current) {
+      lastNearTruckRef.current = nearTruckNow;
+      store.setNearTruck(nearTruckNow);
     }
 
     // Query nearby choppable targets (Alive trees + Stumps in Disboscamento Totale mode)

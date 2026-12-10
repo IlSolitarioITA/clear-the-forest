@@ -10,6 +10,7 @@ import { SceneLighting } from './SceneLighting';
 import { PlayerCharacter } from './PlayerCharacter';
 import { FallingAndLogs } from './FallingAndLogs';
 import { ForestHarvester } from './ForestHarvester';
+import { ForestTruck } from './ForestTruck';
 import { AutoLoggers } from './AutoLoggers';
 import { HomeCamera } from './HomeCamera';
 
@@ -52,6 +53,7 @@ function SceneContent() {
           <FallingAndLogs />
           <PlayerCharacter />
           <ForestHarvester />
+          <ForestTruck />
           <AutoLoggers />
         </>
       )}

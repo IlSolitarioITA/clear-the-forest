@@ -6,6 +6,7 @@ import {
   AxeModel,
   ChainsawModel,
   HarvesterModel,
+  TruckModel,
 } from '../assets/toolAndMachineMeshes';
 
 export type ShowroomModelId =
@@ -15,6 +16,9 @@ export type ShowroomModelId =
   | 'tool-4'
   | 'tool-5'
   | 'machine-harvester'
+  | 'machine-truck-1'
+  | 'machine-truck-2'
+  | 'machine-truck-3'
   | 'machine-drone';
 
 interface ShowroomPreview3DProps {
@@ -114,6 +118,21 @@ function ShowroomModel({ modelId, yawRef, pitchRef, isDraggingRef }: TurntablePr
         {modelId === 'machine-harvester' && (
           <group position={[0, -0.82, -0.2]} rotation={[0, Math.PI * 0.25, 0]} scale={0.44}>
             <HarvesterModel sawDiscRef={harvesterSawRef} />
+          </group>
+        )}
+        {modelId === 'machine-truck-1' && (
+          <group position={[0, -0.82, 0]} rotation={[0, Math.PI * 0.25, 0]} scale={0.46}>
+            <TruckModel tier={1} />
+          </group>
+        )}
+        {modelId === 'machine-truck-2' && (
+          <group position={[0, -0.82, 0]} rotation={[0, Math.PI * 0.25, 0]} scale={0.4}>
+            <TruckModel tier={2} />
+          </group>
+        )}
+        {modelId === 'machine-truck-3' && (
+          <group position={[0, -0.82, 0]} rotation={[0, Math.PI * 0.25, 0]} scale={0.34}>
+            <TruckModel tier={3} />
           </group>
         )}
         {modelId === 'machine-drone' && (

@@ -15,6 +15,7 @@ import {
   MAX_HARVESTER_LEVEL,
   MAX_SPEED_LEVEL,
   MAX_TOOL_TIER,
+  MAX_TRUCK_LEVEL,
   MAX_VALUE_LEVEL,
 } from '../config/upgrades';
 import { getForestData } from './forestData';
@@ -41,6 +42,7 @@ export interface SavedGraphics {
 export interface SavedGamePayload {
   version: 2;
   slotName: string;
+  playerName: string;
   gameMode: GameMode;
   savedAt: number;
   felledCount: number;
@@ -54,9 +56,11 @@ export interface SavedGamePayload {
   harvesterLevel: number;
   harvesterFuel: number;
   jerrycans: number;
+  truckLevel: number;
   droneCount: number;
   carriedLogs: TreeSpecies[];
   harvesterCargo: TreeSpecies[];
+  truckCargo: TreeSpecies[];
   audioVolume: number;
   audioMuted: boolean;
   graphics: SavedGraphics;
@@ -68,6 +72,7 @@ export interface SaveSlotSummary {
   slotId: number;
   empty: boolean;
   slotName: string;
+  playerName: string;
   gameMode: GameMode;
   savedAt: number;
   felledCount: number;
@@ -77,6 +82,7 @@ export interface SaveSlotSummary {
   harvesterLevel: number;
   harvesterFuel: number;
   jerrycans: number;
+  truckLevel: number;
   droneCount: number;
 }
 
@@ -186,6 +192,7 @@ export function validateAndSanitizeSave(raw: unknown, fallbackSlotId = 0): Saved
   const harvesterLevel = sanitizeInt(obj.harvesterLevel, 0, MAX_HARVESTER_LEVEL, 0);
   const harvesterFuel = sanitizeFloat(obj.harvesterFuel, 0, HARVESTER_MAX_FUEL, HARVESTER_MAX_FUEL);
   const jerrycans = sanitizeInt(obj.jerrycans, 0, MAX_JERRYCANS, 0);
+  const truckLevel = sanitizeInt(obj.truckLevel, 0, MAX_TRUCK_LEVEL, 0);
   const droneCount = sanitizeInt(obj.droneCount, 0, MAX_DRONES, 0);
   const money = sanitizeInt(obj.money, 0, 999_999_999, 0);
   const felledBitmask = sanitizeBitmask(obj.felledBitmask);
@@ -204,10 +211,13 @@ export function validateAndSanitizeSave(raw: unknown, fallbackSlotId = 0): Saved
 
   const rawName = typeof obj.slotName === 'string' ? obj.slotName.trim().slice(0, 32) : '';
   const slotName = rawName.length > 0 ? rawName : `Foresta #${fallbackSlotId + 1}`;
+  const rawPlayer = typeof obj.playerName === 'string' ? obj.playerName.trim().slice(0, 24) : '';
+  const playerName = rawPlayer.length > 0 ? rawPlayer : 'Boscaiolo';
 
   return {
     version: 2,
     slotName,
+    playerName,
     gameMode,
     savedAt: sanitizeInt(obj.savedAt, 0, Date.now() + 86_400_000, Date.now()),
     felledCount,
@@ -221,9 +231,11 @@ export function validateAndSanitizeSave(raw: unknown, fallbackSlotId = 0): Saved
     harvesterLevel,
     harvesterFuel,
     jerrycans,
+    truckLevel,
     droneCount,
     carriedLogs: sanitizeLogArray(obj.carriedLogs, shoulderCap),
     harvesterCargo: sanitizeLogArray(obj.harvesterCargo, harvesterCap),
+    truckCargo: sanitizeLogArray(obj.truckCargo, truckLevel > 0 ? 180 : 0),
     audioVolume: sanitizeFloat(obj.audioVolume, 0, 1, 0.65),
     audioMuted: typeof obj.audioMuted === 'boolean' ? obj.audioMuted : false,
     graphics: sanitizeGraphics(obj.graphics),
@@ -422,6 +434,7 @@ export function listSaveSlots(): SaveSlotSummary[] {
         slotId: i,
         empty: true,
         slotName: `Slot ${i + 1} (Vuoto)`,
+        playerName: 'Boscaiolo',
         gameMode: 'classic',
         savedAt: 0,
         felledCount: 0,
@@ -431,6 +444,7 @@ export function listSaveSlots(): SaveSlotSummary[] {
         harvesterLevel: 0,
         harvesterFuel: HARVESTER_MAX_FUEL,
         jerrycans: 0,
+        truckLevel: 0,
         droneCount: 0,
       });
     } else {
@@ -438,6 +452,7 @@ export function listSaveSlots(): SaveSlotSummary[] {
         slotId: i,
         empty: false,
         slotName: data.slotName,
+        playerName: data.playerName,
         gameMode: data.gameMode,
         savedAt: data.savedAt,
         felledCount: data.felledCount,
@@ -447,6 +462,7 @@ export function listSaveSlots(): SaveSlotSummary[] {
         harvesterLevel: data.harvesterLevel,
         harvesterFuel: data.harvesterFuel,
         jerrycans: data.jerrycans,
+        truckLevel: data.truckLevel,
         droneCount: data.droneCount,
       });
     }
@@ -458,14 +474,16 @@ export function writeSlotToStorage(
   slotId: number,
   partial: Omit<
     SavedGamePayload,
-    'version' | 'savedAt' | 'felledBitmask' | 'clearedBitmask' | 'slotName'
+    'version' | 'savedAt' | 'felledBitmask' | 'clearedBitmask' | 'slotName' | 'playerName'
   > & {
     slotName?: string;
+    playerName?: string;
   }
 ): SaveWriteResult {
   const full: SavedGamePayload = {
     version: 2,
     slotName: partial.slotName ?? `Foresta #${slotId + 1}`,
+    playerName: partial.playerName ?? 'Boscaiolo',
     gameMode: partial.gameMode,
     savedAt: Date.now(),
     felledCount: partial.felledCount,
@@ -479,9 +497,11 @@ export function writeSlotToStorage(
     harvesterLevel: partial.harvesterLevel,
     harvesterFuel: partial.harvesterFuel,
     jerrycans: partial.jerrycans,
+    truckLevel: partial.truckLevel,
     droneCount: partial.droneCount,
     carriedLogs: partial.carriedLogs,
     harvesterCargo: partial.harvesterCargo,
+    truckCargo: partial.truckCargo,
     audioVolume: partial.audioVolume,
     audioMuted: partial.audioMuted,
     graphics: partial.graphics,
