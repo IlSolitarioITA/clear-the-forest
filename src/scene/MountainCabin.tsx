@@ -8,10 +8,12 @@ import { TOOL_TIERS } from '../config/upgrades';
 import { useGameStore } from '../store/gameStore';
 
 const SMOKE_COUNT = 14;
+const STEAM_COUNT = 12;
 const _mat = new THREE.Matrix4();
 const _pos = new THREE.Vector3();
 const _quat = new THREE.Quaternion();
 const _scale = new THREE.Vector3();
+const _zeroMatrix = new THREE.Matrix4().makeScale(0, 0, 0);
 
 /**
  * Giant Ultra-Detailed Alpine Log Cabin perched on the North Summit Plateau (0, 96, -305),
@@ -26,13 +28,17 @@ export function MountainCabin() {
   const felledCount = useGameStore((s) => s.felledCount);
   const totalWoodGenerated = useGameStore((s) => s.totalWoodGenerated);
   const totalWoodSold = useGameStore((s) => s.totalWoodSold);
+  const teaDrinkActive = useGameStore((s) => s.teaDrinkActive);
+  const cabinSeatId = useGameStore((s) => s.cabinSeatId);
 
   const fireLightRef = useRef<THREE.PointLight>(null);
   const flameMainRef = useRef<THREE.Mesh>(null);
   const flameSubRef = useRef<THREE.Mesh>(null);
   const smokeMeshRef = useRef<THREE.InstancedMesh>(null);
+  const steamMeshRef = useRef<THREE.InstancedMesh>(null);
 
   const smokeGeo = useMemo(() => new THREE.DodecahedronGeometry(0.45, 1), []);
+  const steamGeo = useMemo(() => new THREE.SphereGeometry(0.032, 6, 6), []);
   const mats = useMemo(
     () => ({
       stone: new THREE.MeshStandardMaterial({
@@ -154,9 +160,26 @@ export function MountainCabin() {
         opacity: 0.32,
       }),
       ceramic: new THREE.MeshStandardMaterial({
-        color: '#e7e5e4',
-        roughness: 0.6,
+        color: '#f5f2eb',
+        roughness: 0.45,
+        metalness: 0.04,
+      }),
+      teaLiquid: new THREE.MeshStandardMaterial({
+        color: '#92400e',
+        roughness: 0.25,
         metalness: 0.05,
+      }),
+      cushionWarm: new THREE.MeshStandardMaterial({
+        color: '#b45309',
+        roughness: 0.94,
+        metalness: 0.0,
+        envMapIntensity: 0.16,
+      }),
+      steamMat: new THREE.MeshStandardMaterial({
+        color: '#f8fafc',
+        roughness: 0.95,
+        transparent: true,
+        opacity: 0.28,
       }),
       paintGreen: new THREE.MeshStandardMaterial({ color: '#3a5f3b', roughness: 0.9 }),
       paintSky: new THREE.MeshStandardMaterial({ color: '#6ba3c8', roughness: 0.9 }),
@@ -170,13 +193,16 @@ export function MountainCabin() {
   useEffect(() => {
     return () => {
       smokeGeo.dispose();
+      steamGeo.dispose();
       Object.values(mats).forEach((m) => m.dispose());
     };
-  }, [smokeGeo, mats]);
+  }, [smokeGeo, steamGeo, mats]);
 
   useLayoutEffect(() => {
     const mesh = smokeMeshRef.current;
     if (mesh) mesh.frustumCulled = false;
+    const steam = steamMeshRef.current;
+    if (steam) steam.frustumCulled = false;
   }, []);
 
   useFrame((state) => {
@@ -217,6 +243,36 @@ export function MountainCabin() {
         smoke.setMatrixAt(i, _mat);
       }
       smoke.instanceMatrix.needsUpdate = true;
+    }
+
+    // Gentle rising tea steam wisps above indoor mug & terrace mug (InstancedMesh)
+    const steam = steamMeshRef.current;
+    if (steam) {
+      const st = useGameStore.getState();
+      const hideIndoor = st.teaDrinkActive && st.cabinSeatId !== 'terrace_bench';
+      const hideTerrace = st.teaDrinkActive && st.cabinSeatId === 'terrace_bench';
+      for (let i = 0; i < STEAM_COUNT; i++) {
+        const isTerrace = i >= STEAM_COUNT / 2;
+        if ((isTerrace && hideTerrace) || (!isTerrace && hideIndoor)) {
+          steam.setMatrixAt(i, _zeroMatrix);
+          continue;
+        }
+        const phase = (t * 0.55 + (i % 6) / 6) % 1;
+        const baseX = isTerrace ? -3.15 : -2.65;
+        const baseY = isTerrace ? 1.06 : 1.08;
+        const baseZ = isTerrace ? 7.2 : -0.45;
+        _pos.set(
+          baseX + Math.sin(phase * 6 + i) * 0.035,
+          baseY + phase * 0.34,
+          baseZ + Math.cos(phase * 5 + i) * 0.035
+        );
+        _quat.identity();
+        const s = (0.5 + phase * 1.1) * (1 - phase);
+        _scale.setScalar(Math.max(0.01, s));
+        _mat.compose(_pos, _quat, _scale);
+        steam.setMatrixAt(i, _mat);
+      }
+      steam.instanceMatrix.needsUpdate = true;
     }
   });
 
@@ -378,6 +434,38 @@ export function MountainCabin() {
         <boxGeometry args={[1.85, 0.28, 2.4]} />
       </mesh>
       <instancedMesh ref={smokeMeshRef} args={[smokeGeo, mats.smokeMat, SMOKE_COUNT]} />
+      <instancedMesh ref={steamMeshRef} args={[steamGeo, mats.steamMat, STEAM_COUNT]} />
+
+      {/* Warm Overhead Interior Ceiling Lanterns */}
+      {[-2.2, 1.8].map((lx, i) => (
+        <group key={`ceil-lan-${i}`} position={[lx, 4.15, -0.75]}>
+          <mesh position={[0, 0.25, 0]} material={mats.darkIron}>
+            <cylinderGeometry args={[0.025, 0.025, 0.5, 6]} />
+          </mesh>
+          <mesh material={mats.warmGlow}>
+            <cylinderGeometry args={[0.16, 0.14, 0.24, 10]} />
+          </mesh>
+          <mesh position={[0, 0.14, 0]} material={mats.brass}>
+            <coneGeometry args={[0.24, 0.1, 10]} />
+          </mesh>
+        </group>
+      ))}
+
+      {/* Stacked Firewood Basket beside the Stone Fireplace */}
+      <group position={[-6.45, 0.42, 1.35]}>
+        <mesh position={[0, 0.16, 0]} castShadow material={mats.darkIron}>
+          <boxGeometry args={[0.72, 0.32, 0.85]} />
+        </mesh>
+        {[
+          [-0.14, 0.34, 0],
+          [0.14, 0.34, 0],
+          [0, 0.48, 0],
+        ].map(([wx, wy, wz], wi) => (
+          <mesh key={wi} position={[wx, wy, wz]} rotation={[Math.PI / 2, 0, 0]} material={mats.logCedar}>
+            <cylinderGeometry args={[0.11, 0.11, 0.72, 8]} />
+          </mesh>
+        ))}
+      </group>
 
       {/* =====================================================================
           4. LIVING ROOM INTERIORS (Fireplace, Rug, Sofa, Table, Bookshelf, Art)
@@ -444,6 +532,13 @@ export function MountainCabin() {
         <mesh position={[1.22, 0.54, 0]} castShadow material={mats.leather}>
           <boxGeometry args={[0.24, 0.42, 0.96]} />
         </mesh>
+        {/* Cozy Throw Cushions */}
+        <mesh position={[-0.78, 0.68, -0.14]} rotation={[0.25, 0.18, 0.12]} material={mats.cushionWarm}>
+          <boxGeometry args={[0.42, 0.36, 0.16]} />
+        </mesh>
+        <mesh position={[0.78, 0.68, -0.14]} rotation={[0.25, -0.18, -0.12]} material={mats.fabric}>
+          <boxGeometry args={[0.42, 0.36, 0.16]} />
+        </mesh>
       </group>
 
       {/* Forest-Green Armchair */}
@@ -471,10 +566,23 @@ export function MountainCabin() {
             <boxGeometry args={[0.1, 0.44, 0.1]} />
           </mesh>
         ))}
-        {/* Coffee Mug */}
-        <mesh position={[-0.35, 0.58, 0.15]} material={mats.ceramic}>
-          <cylinderGeometry args={[0.06, 0.055, 0.13, 10]} />
+        {/* Steaming Ceramic Teacup & Saucer (hides while player is holding it to drink!) */}
+        <mesh position={[-0.35, 0.52, 0.15]} material={mats.ceramic}>
+          <cylinderGeometry args={[0.1, 0.08, 0.02, 12]} />
         </mesh>
+        {!(teaDrinkActive && cabinSeatId !== 'terrace_bench') && (
+          <group position={[-0.35, 0.59, 0.15]}>
+            <mesh castShadow material={mats.ceramic}>
+              <cylinderGeometry args={[0.062, 0.052, 0.13, 12]} />
+            </mesh>
+            <mesh position={[0, 0.055, 0]} material={mats.teaLiquid}>
+              <cylinderGeometry args={[0.052, 0.052, 0.02, 10]} />
+            </mesh>
+            <mesh position={[0.068, 0, 0]} material={mats.ceramic}>
+              <torusGeometry args={[0.032, 0.01, 6, 10]} />
+            </mesh>
+          </group>
+        )}
         {/* Warm Brass Lantern */}
         <mesh position={[0.42, 0.62, -0.1]} material={mats.warmGlow}>
           <cylinderGeometry args={[0.08, 0.08, 0.22, 8]} />
@@ -659,7 +767,7 @@ export function MountainCabin() {
         </mesh>
       ))}
 
-      {/* Wooden Lounge Bench overlooking the Valley */}
+      {/* Wooden Lounge Bench + Side Tea Table overlooking the Valley */}
       <group position={[-4.8, 0.42, 7.2]}>
         <mesh position={[0, 0.46, 0]} castShadow material={mats.logCedar}>
           <boxGeometry args={[2.2, 0.1, 0.62]} />
@@ -673,6 +781,32 @@ export function MountainCabin() {
         <mesh position={[0.95, 0.22, 0]} material={mats.logDark}>
           <boxGeometry args={[0.12, 0.44, 0.52]} />
         </mesh>
+      </group>
+
+      {/* Terrace Side Table with Second Steaming Teacup */}
+      <group position={[-3.15, 0.42, 7.2]}>
+        <mesh position={[0, 0.5, 0]} castShadow material={mats.logCedar}>
+          <cylinderGeometry args={[0.38, 0.36, 0.08, 14]} />
+        </mesh>
+        <mesh position={[0, 0.25, 0]} material={mats.logDark}>
+          <cylinderGeometry args={[0.08, 0.14, 0.5, 10]} />
+        </mesh>
+        <mesh position={[0, 0.55, 0]} material={mats.ceramic}>
+          <cylinderGeometry args={[0.1, 0.08, 0.02, 12]} />
+        </mesh>
+        {!(teaDrinkActive && cabinSeatId === 'terrace_bench') && (
+          <group position={[0, 0.62, 0]}>
+            <mesh castShadow material={mats.ceramic}>
+              <cylinderGeometry args={[0.062, 0.052, 0.13, 12]} />
+            </mesh>
+            <mesh position={[0, 0.055, 0]} material={mats.teaLiquid}>
+              <cylinderGeometry args={[0.052, 0.052, 0.02, 10]} />
+            </mesh>
+            <mesh position={[0.068, 0, 0]} material={mats.ceramic}>
+              <torusGeometry args={[0.032, 0.01, 6, 10]} />
+            </mesh>
+          </group>
+        )}
       </group>
 
       {/* Panoramic Brass & Iron Viewing Telescope aimed directly at the 500x500m Valley & Sawmill */}

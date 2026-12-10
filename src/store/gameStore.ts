@@ -54,6 +54,7 @@ import { worldSim } from '../engine/worldSim';
 export type GraphicsSettings = SavedGraphics;
 export type AppScreen = 'home' | 'playing';
 export type PlayerLocation = 'valley' | 'cabin';
+export type CabinSeatId = 'sofa' | 'armchair' | 'terrace_bench';
 export type HotbarSlot = 1 | 2;
 export type PumpNozzleState = 'holstered' | 'held' | 'inserted_truck' | 'inserted_harvester';
 
@@ -157,6 +158,11 @@ interface GameState {
   playerLocation: PlayerLocation;
   peppinoDialogOpen: boolean;
   teleportFading: boolean;
+  cabinSeatId: CabinSeatId | null;
+  teaDrinkActive: boolean;
+  binocularsActive: boolean;
+  binocularsZoom: number;
+  cabinPrompt: string | null;
   felledCount: number;
   stumpsClearedCount: number;
   totalTrees: number;
@@ -197,6 +203,11 @@ interface GameState {
   setUpgradeModalOpen: (open: boolean) => void;
   setLegalModalOpen: (open: boolean) => void;
   setPeppinoDialogOpen: (open: boolean) => void;
+  setCabinSeatId: (seat: CabinSeatId | null) => void;
+  setTeaDrinkActive: (active: boolean) => void;
+  setBinocularsActive: (active: boolean) => void;
+  setBinocularsZoom: (zoom: number) => void;
+  setCabinPrompt: (prompt: string | null) => void;
   teleportToCabin: () => void;
   teleportToValley: () => void;
   devForceVictoryReady: () => void;
@@ -421,6 +432,11 @@ export const useGameStore = create<GameState>((set, get) => ({
   playerLocation: 'valley',
   peppinoDialogOpen: false,
   teleportFading: false,
+  cabinSeatId: null,
+  teaDrinkActive: false,
+  binocularsActive: false,
+  binocularsZoom: 3,
+  cabinPrompt: null,
   felledCount: bootForestCounts.felledCount,
   stumpsClearedCount: bootForestCounts.stumpsClearedCount,
   totalTrees: TOTAL_TREES,
@@ -517,6 +533,11 @@ export const useGameStore = create<GameState>((set, get) => ({
       playerLocation: 'valley',
       peppinoDialogOpen: false,
       teleportFading: false,
+      cabinSeatId: null,
+      teaDrinkActive: false,
+      binocularsActive: false,
+      binocularsZoom: 3,
+      cabinPrompt: null,
       felledCount: felled,
       stumpsClearedCount: stumps,
       audioVolume: data.audioVolume,
@@ -590,6 +611,11 @@ export const useGameStore = create<GameState>((set, get) => ({
       playerLocation: 'valley',
       peppinoDialogOpen: false,
       teleportFading: false,
+      cabinSeatId: null,
+      teaDrinkActive: false,
+      binocularsActive: false,
+      binocularsZoom: 3,
+      cabinPrompt: null,
       felledCount: 0,
       stumpsClearedCount: 0,
       lastSavedAt: Date.now(),
@@ -639,6 +665,10 @@ export const useGameStore = create<GameState>((set, get) => ({
       playerLocation: 'valley',
       peppinoDialogOpen: false,
       teleportFading: false,
+      cabinSeatId: null,
+      teaDrinkActive: false,
+      binocularsActive: false,
+      cabinPrompt: null,
       pumpNozzleState: 'holstered',
       fuelInteractionPrompt: null,
       settingsOpen: false,
@@ -665,7 +695,14 @@ export const useGameStore = create<GameState>((set, get) => ({
     }
     set({
       settingsOpen: open,
-      ...(open ? { upgradeModalOpen: false, legalModalOpen: false } : {}),
+      ...(open
+        ? {
+            upgradeModalOpen: false,
+            legalModalOpen: false,
+            peppinoDialogOpen: false,
+            binocularsActive: false,
+          }
+        : {}),
     });
   },
   setUpgradeModalOpen: (open) => {
@@ -674,7 +711,14 @@ export const useGameStore = create<GameState>((set, get) => ({
     }
     set({
       upgradeModalOpen: open,
-      ...(open ? { settingsOpen: false, legalModalOpen: false } : {}),
+      ...(open
+        ? {
+            settingsOpen: false,
+            legalModalOpen: false,
+            peppinoDialogOpen: false,
+            binocularsActive: false,
+          }
+        : {}),
     });
   },
   setLegalModalOpen: (open) => {
@@ -683,7 +727,14 @@ export const useGameStore = create<GameState>((set, get) => ({
     }
     set({
       legalModalOpen: open,
-      ...(open ? { settingsOpen: false, upgradeModalOpen: false, peppinoDialogOpen: false } : {}),
+      ...(open
+        ? {
+            settingsOpen: false,
+            upgradeModalOpen: false,
+            peppinoDialogOpen: false,
+            binocularsActive: false,
+          }
+        : {}),
     });
   },
   setPeppinoDialogOpen: (open) => {
@@ -692,9 +743,32 @@ export const useGameStore = create<GameState>((set, get) => ({
     }
     set({
       peppinoDialogOpen: open,
-      ...(open ? { settingsOpen: false, upgradeModalOpen: false, legalModalOpen: false } : {}),
+      ...(open
+        ? {
+            settingsOpen: false,
+            upgradeModalOpen: false,
+            legalModalOpen: false,
+            binocularsActive: false,
+          }
+        : {}),
     });
   },
+  setCabinSeatId: (cabinSeatId) =>
+    set({
+      cabinSeatId,
+      ...(cabinSeatId === null ? { teaDrinkActive: false } : { binocularsActive: false }),
+    }),
+  setTeaDrinkActive: (teaDrinkActive) => set({ teaDrinkActive }),
+  setBinocularsActive: (binocularsActive) =>
+    set({
+      binocularsActive,
+      ...(binocularsActive
+        ? { cabinSeatId: null, teaDrinkActive: false, binocularsZoom: 3 }
+        : {}),
+    }),
+  setBinocularsZoom: (zoom) =>
+    set({ binocularsZoom: Math.max(2, Math.min(8, zoom)) }),
+  setCabinPrompt: (cabinPrompt) => set({ cabinPrompt }),
   teleportToCabin: () => {
     if (document.pointerLockElement) {
       document.exitPointerLock?.();
@@ -741,7 +815,13 @@ export const useGameStore = create<GameState>((set, get) => ({
     window.setTimeout(() => {
       worldSim.playerPos.set(0, 0, 12);
       worldSim.playerYaw = Math.PI;
-      set({ playerLocation: 'valley' });
+      set({
+        playerLocation: 'valley',
+        cabinSeatId: null,
+        teaDrinkActive: false,
+        binocularsActive: false,
+        cabinPrompt: null,
+      });
       window.setTimeout(() => {
         set({ teleportFading: false });
       }, 320);

@@ -98,6 +98,14 @@ export function GameHUD() {
   const isVictoryReady = useGameStore((s) => s.isVictoryReady);
   const playerLocation = useGameStore((s) => s.playerLocation);
   const peppinoDialogOpen = useGameStore((s) => s.peppinoDialogOpen);
+  const setPeppinoDialogOpen = useGameStore((s) => s.setPeppinoDialogOpen);
+  const settingsOpen = useGameStore((s) => s.settingsOpen);
+  const upgradeModalOpen = useGameStore((s) => s.upgradeModalOpen);
+  const legalModalOpen = useGameStore((s) => s.legalModalOpen);
+  const binocularsActive = useGameStore((s) => s.binocularsActive);
+  const binocularsZoom = useGameStore((s) => s.binocularsZoom);
+  const setBinocularsActive = useGameStore((s) => s.setBinocularsActive);
+  const cabinPrompt = useGameStore((s) => s.cabinPrompt);
   const teleportToValley = useGameStore((s) => s.teleportToValley);
   const returnToHome = useGameStore((s) => s.returnToHome);
   const felledCount = useGameStore((s) => s.felledCount);
@@ -240,7 +248,65 @@ export function GameHUD() {
   const kCan = formatKeyCode(keybindings.hotbarJerrycan);
   const kMove = `${formatKeyCode(keybindings.moveForward)}${formatKeyCode(keybindings.moveLeft)}${formatKeyCode(keybindings.moveBack)}${formatKeyCode(keybindings.moveRight)}`;
 
+  const anyModalOpen =
+    settingsOpen || upgradeModalOpen || legalModalOpen || peppinoDialogOpen || binocularsActive;
+
   if (appScreen !== 'playing') return null;
+
+  if (binocularsActive) {
+    return (
+      <div className="pointer-events-none fixed inset-0 z-20 flex flex-col items-center justify-between p-6">
+        {/* Crisp Dual-Lens Optical Vignette Mask */}
+        <div
+          className="fixed inset-0"
+          style={{
+            background:
+              'radial-gradient(circle at 38% 50%, transparent 24%, rgba(2,6,23,0.94) 37%), radial-gradient(circle at 62% 50%, transparent 24%, rgba(2,6,23,0.94) 37%)',
+            mixBlendMode: 'multiply',
+          }}
+        />
+        <div
+          className="fixed inset-0"
+          style={{
+            background:
+              'radial-gradient(ellipse 68% 58% at 50% 50%, transparent 55%, rgba(2,6,23,0.96) 86%)',
+          }}
+        />
+
+        {/* Subtle Central Optical Reticle */}
+        <div className="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2">
+          <div className="relative h-24 w-24 rounded-full border border-emerald-400/35">
+            <span className="absolute top-1/2 left-0 h-px w-6 -translate-y-1/2 bg-emerald-400/60" />
+            <span className="absolute top-1/2 right-0 h-px w-6 -translate-y-1/2 bg-emerald-400/60" />
+            <span className="absolute top-0 left-1/2 h-6 w-px -translate-x-1/2 bg-emerald-400/60" />
+            <span className="absolute bottom-0 left-1/2 h-6 w-px -translate-x-1/2 bg-emerald-400/60" />
+            <span className="absolute top-1/2 left-1/2 h-1.5 w-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-emerald-400/90" />
+          </div>
+        </div>
+
+        {/* Top Optical Zoom Readout */}
+        <div className="relative z-10 flex items-center gap-3 rounded-full border border-emerald-400/35 bg-slate-950/85 px-5 py-2 font-mono text-xs font-bold text-emerald-300 shadow-2xl backdrop-blur-md">
+          <span>BINOCOLO PANORAMICO</span>
+          <span className="text-slate-600">•</span>
+          <span className="text-amber-300">ZOOM {binocularsZoom.toFixed(1)}×</span>
+          <span className="text-slate-500">(Rotella 2×–8×)</span>
+        </div>
+
+        {/* Bottom Exit Hint */}
+        <div className="pointer-events-auto relative z-10 flex items-center gap-3 rounded-full border border-white/15 bg-slate-950/85 px-5 py-2 text-xs font-semibold text-slate-200 shadow-xl backdrop-blur-md">
+          <span>Muovi o trascina il mouse per esplorare la vallata</span>
+          <span className="text-slate-600">•</span>
+          <button
+            type="button"
+            onClick={() => setBinocularsActive(false)}
+            className="cursor-pointer rounded-full bg-emerald-500 px-3 py-1 font-bold text-slate-950 transition hover:bg-emerald-400"
+          >
+            Esci [{kInt} / ESC]
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between p-4">
@@ -435,9 +501,24 @@ export function GameHUD() {
 
         {/* Victory Ready Banner: Talk to Peppino at the Kiosk! */}
         {isVictoryReady && playerLocation === 'valley' && !peppinoDialogOpen && (
-          <div className="flex items-center gap-2.5 rounded-2xl border border-amber-400/70 bg-gradient-to-r from-amber-950/90 via-emerald-950/90 to-amber-950/90 px-5 py-2 text-xs font-extrabold text-amber-200 shadow-2xl backdrop-blur-md sm:text-sm">
+          <div className="pointer-events-auto flex flex-wrap items-center gap-3 rounded-2xl border border-amber-400/70 bg-gradient-to-r from-amber-950/90 via-emerald-950/90 to-amber-950/90 px-5 py-2 text-xs font-extrabold text-amber-200 shadow-2xl backdrop-blur-md sm:text-sm">
             <Sparkles className="h-4 w-4 shrink-0 animate-pulse text-amber-400" />
             <span>Ce l&apos;hai fatta! Vai a parlare con Peppino al chiosco.</span>
+            <button
+              type="button"
+              onClick={() => setPeppinoDialogOpen(true)}
+              className="cursor-pointer rounded-lg bg-amber-400 px-3 py-1 text-xs font-extrabold text-slate-950 transition hover:bg-amber-300"
+            >
+              Parla con Peppino
+            </button>
+          </div>
+        )}
+
+        {/* Contextual Cabin Interaction Prompt (Sit / Drink Tea / Binoculars) */}
+        {playerLocation === 'cabin' && cabinPrompt && (
+          <div className="flex items-center gap-2 rounded-xl border border-amber-400/55 bg-slate-950/90 px-4 py-1.5 text-xs font-semibold text-amber-200 shadow-xl backdrop-blur-md sm:text-sm">
+            <Mountain className="h-4 w-4 shrink-0 text-amber-400" />
+            <span>{cabinPrompt}</span>
           </div>
         )}
 
@@ -602,10 +683,10 @@ export function GameHUD() {
           </div>
         )}
 
-        {!inHarvester && cameraMode === 'first' && !pointerLocked && (
+        {!inVehicle && !anyModalOpen && cameraMode === 'first' && !pointerLocked && (
           <div className="rounded-xl border border-sky-400/35 bg-slate-950/80 px-4 py-1.5 text-xs font-medium text-sky-200 shadow-lg backdrop-blur-md">
             Clicca sullo schermo per bloccare il cursore in 1ª Persona • Premi{' '}
-            <span className="font-mono font-bold text-white">V</span> per tornare in 3ª Persona
+            <span className="font-mono font-bold text-white">{kCam}</span> per tornare in 3ª Persona
           </div>
         )}
       </div>

@@ -1131,20 +1131,11 @@ export function SawmillBase() {
       </group>
 
       {/* ================================================================
-          4. CHIOSCO UPGRADE (INSEGNA CENTRATA & DETTAGLI CURATI — CLICCABILE)
+          4. CHIOSCO UPGRADE (INSEGNA CENTRATA & DETTAGLI CURATI — INTERAZIONE VIA TASTO E / U)
          ================================================================ */}
       <group
         position={[8.4, 0, -5.2]}
         rotation={[0, -0.58, 0]}
-        onClick={(e) => {
-          e.stopPropagation();
-          const st = useGameStore.getState();
-          if (st.isVictoryReady) {
-            st.setPeppinoDialogOpen(true);
-          } else {
-            st.setUpgradeModalOpen(true);
-          }
-        }}
       >
         <mesh position={[0, 0.14, 0]} castShadow receiveShadow material={materials.plankWood}>
           <boxGeometry args={[4.6, 0.28, 3.8]} />
