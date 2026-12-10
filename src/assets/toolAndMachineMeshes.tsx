@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import * as THREE from 'three';
 
-export function useToolMachineMaterials() {
+function useToolMachineMaterials() {
   return useMemo(
     () => ({
       woodHickory: new THREE.MeshStandardMaterial({

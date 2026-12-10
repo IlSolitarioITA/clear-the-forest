@@ -173,6 +173,15 @@ interface GameState {
 }
 
 let earnCounter = 0;
+let lastActionSaveMs = 0;
+
+function scheduleActionSave(saveFn: () => boolean) {
+  const now = Date.now();
+  if (now - lastActionSaveMs >= 3000) {
+    lastActionSaveMs = now;
+    saveFn();
+  }
+}
 
 function extractSaveFields(s: GameState) {
   return {
@@ -500,15 +509,20 @@ export const useGameStore = create<GameState>((set, get) => ({
       money: state.money + Math.floor(amount),
       lastEarned: { amount: Math.floor(amount), id: ++earnCounter },
     }));
+    scheduleActionSave(() => get().saveGame());
   },
-  incrementFelledCount: () =>
+  incrementFelledCount: () => {
     set((state) => ({
       felledCount: Math.min(state.totalTrees, state.felledCount + 1),
-    })),
-  incrementStumpsClearedCount: () =>
+    }));
+    scheduleActionSave(() => get().saveGame());
+  },
+  incrementStumpsClearedCount: () => {
     set((state) => ({
       stumpsClearedCount: Math.min(state.totalTrees, state.stumpsClearedCount + 1),
-    })),
+    }));
+    scheduleActionSave(() => get().saveGame());
+  },
   pushCarriedLog: (species) => {
     const state = get();
     if (state.carriedLogs.length >= state.shoulderCapacity) {
