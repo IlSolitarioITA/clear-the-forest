@@ -22,6 +22,7 @@ import {
   TreeSpecies,
   TreeState,
 } from '../config/constants';
+import { formatKeyCode, isActionHeld, isKeyCodeMatch } from '../config/keybindings';
 import {
   computeEffectiveCutDamage,
   getSpeedMultiplier,
@@ -44,6 +45,7 @@ import {
   MAX_GROUND_LOGS,
   MAX_HOSE_LENGTH,
   spawnFlyingLog,
+  spawnWoodChips,
   worldSim,
 } from '../engine/worldSim';
 import { useGameStore } from '../store/gameStore';
@@ -322,13 +324,20 @@ export function PlayerCharacter() {
     const onKeyDown = (e: KeyboardEvent) => {
       audioEngine.unlock();
       const state = useGameStore.getState();
+      const kb = state.keybindings;
 
-      if (e.code === 'KeyM' && !e.repeat && !state.settingsOpen && !state.upgradeModalOpen && !state.legalModalOpen) {
+      if (
+        isKeyCodeMatch(e.code, kb.minimap) &&
+        !e.repeat &&
+        !state.settingsOpen &&
+        !state.upgradeModalOpen &&
+        !state.legalModalOpen
+      ) {
         state.toggleMinimapExpanded();
         return;
       }
 
-      if (e.code === 'KeyN' && !e.repeat) {
+      if (isKeyCodeMatch(e.code, kb.mute) && !e.repeat && !state.settingsOpen) {
         state.toggleAudioMuted();
         return;
       }
@@ -347,7 +356,7 @@ export function PlayerCharacter() {
         return;
       }
 
-      if (e.code === 'KeyU' && !e.repeat) {
+      if (isKeyCodeMatch(e.code, kb.upgrade) && !e.repeat && !state.settingsOpen) {
         clearInputs();
         state.setUpgradeModalOpen(!state.upgradeModalOpen);
         return;
@@ -363,7 +372,7 @@ export function PlayerCharacter() {
         return;
       }
 
-      if (e.code === 'KeyF' && !e.repeat) {
+      if (isKeyCodeMatch(e.code, kb.vehicleToggle) && !e.repeat) {
         const canHarv = state.nearHarvester && state.harvesterLevel > 0;
         const canTruck = state.nearTruck && state.truckLevel > 0;
         if (canHarv && canTruck) {
@@ -394,7 +403,32 @@ export function PlayerCharacter() {
         }
       }
 
-      if (e.code === 'KeyV' && !e.repeat) {
+      // Manual loading of carried shoulder logs into nearby Truck flatbed
+      if (isKeyCodeMatch(e.code, kb.loadTruck) && !e.repeat) {
+        if (state.nearTruck && state.truckLevel > 0 && state.carriedLogs.length > 0) {
+          const loaded = state.loadCarriedLogsIntoTruck();
+          if (loaded.length > 0) {
+            const count = Math.min(6, loaded.length);
+            for (let i = 0; i < count; i++) {
+              spawnFlyingLog(
+                loaded[i],
+                worldSim.playerPos.x,
+                worldSim.playerPos.y + 1.6 + i * 0.14,
+                worldSim.playerPos.z,
+                worldSim.truckPos.x,
+                worldSim.truckPos.y + 1.55,
+                worldSim.truckPos.z,
+                worldSim.truckYaw
+              );
+            }
+          } else {
+            state.triggerFuelNotice('Cassone del Camion pieno! Scarica alla Segheria');
+          }
+          return;
+        }
+      }
+
+      if (isKeyCodeMatch(e.code, kb.cameraToggle) && !e.repeat) {
         const nextMode = state.cameraMode === 'third' ? 'first' : 'third';
         clearInputs();
         state.setCameraMode(nextMode);
@@ -409,21 +443,21 @@ export function PlayerCharacter() {
         return;
       }
 
-      if (e.code === 'Digit1' && !e.repeat) {
+      if (isKeyCodeMatch(e.code, kb.hotbarTool) && !e.repeat) {
         if (state.pumpNozzleState !== 'held') {
           state.setActiveHotbarSlot(1);
         }
         return;
       }
 
-      if (e.code === 'Digit2' && !e.repeat) {
+      if (isKeyCodeMatch(e.code, kb.hotbarJerrycan) && !e.repeat) {
         if (state.pumpNozzleState !== 'held') {
           state.setActiveHotbarSlot(2);
         }
         return;
       }
 
-      if (e.code === 'KeyE' && !e.repeat) {
+      if (isKeyCodeMatch(e.code, kb.interact) && !e.repeat) {
         const fuelStationUnlocked = state.harvesterLevel > 0 || state.truckLevel > 0;
         const px = worldSim.playerPos.x;
         const pz = worldSim.playerPos.z;
@@ -636,6 +670,7 @@ export function PlayerCharacter() {
     const isFirstPerson = store.cameraMode === 'first';
     const tool = getToolSpec(store.toolTier);
     const speedMult = getSpeedMultiplier(store.speedLevel);
+    const kb = store.keybindings;
 
     // 1. Q / E horizontal orbit in 3rd person
     if (!isFirstPerson && !modalOpen) {
@@ -645,18 +680,18 @@ export function PlayerCharacter() {
       }
     }
 
-    // 2. Movement input scaled by live Speed Upgrade multiplier
+    // 2. Movement input scaled by live Speed Upgrade multiplier (reads custom keybindings)
     let moveForward = 0;
     let moveRight = 0;
     if (!modalOpen) {
-      if (keys.has('KeyW') || keys.has('ArrowUp')) moveForward += 1;
-      if (keys.has('KeyS') || keys.has('ArrowDown')) moveForward -= 1;
-      if (keys.has('KeyD') || keys.has('ArrowRight')) moveRight += 1;
-      if (keys.has('KeyA') || keys.has('ArrowLeft')) moveRight -= 1;
+      if (isActionHeld(keys, kb.moveForward) || keys.has('ArrowUp')) moveForward += 1;
+      if (isActionHeld(keys, kb.moveBack) || keys.has('ArrowDown')) moveForward -= 1;
+      if (isActionHeld(keys, kb.moveRight) || keys.has('ArrowRight')) moveRight += 1;
+      if (isActionHeld(keys, kb.moveLeft) || keys.has('ArrowLeft')) moveRight -= 1;
     }
 
     const inputLen = Math.hypot(moveForward, moveRight);
-    const sprinting = keys.has('ShiftLeft') || keys.has('ShiftRight');
+    const sprinting = isActionHeld(keys, kb.sprint);
     const targetSpeed = inputLen > 0 ? (sprinting ? SPRINT_SPEED : WALK_SPEED) * speedMult : 0;
 
     if (inputLen > 0) {
@@ -765,38 +800,39 @@ export function PlayerCharacter() {
     let nextFuelPrompt: string | null = null;
     const holdingNozzle = store.pumpNozzleState === 'held';
     const holdingJerrycan = !holdingNozzle && store.activeHotbarSlot === 2;
+    const interactKeyLabel = formatKeyCode(kb.interact);
 
     if (fuelStationUnlocked) {
       if (store.pumpNozzleState === 'holstered' && dispDist <= 3.1) {
-        nextFuelPrompt = 'Premi E per prendere la pistola della pompa';
+        nextFuelPrompt = `Premi ${interactKeyLabel} per prendere la pistola della pompa`;
       } else if (holdingNozzle) {
         if (
           nearFuelTarget === 'truck' &&
           nearFuelTargetDist <= 2.9 &&
           _truckPort.distanceTo(HOSE_ANCHOR_POS) <= MAX_HOSE_LENGTH
         ) {
-          nextFuelPrompt = 'Premi E per inserire la pompa nel serbatoio (Camion)';
+          nextFuelPrompt = `Premi ${interactKeyLabel} per inserire la pompa nel serbatoio (Camion)`;
         } else if (
           nearFuelTarget === 'harvester' &&
           nearFuelTargetDist <= 2.9 &&
           _harvPort.distanceTo(HOSE_ANCHOR_POS) <= MAX_HOSE_LENGTH
         ) {
-          nextFuelPrompt = "Premi E per inserire la pompa nel serbatoio (Harvester)";
+          nextFuelPrompt = `Premi ${interactKeyLabel} per inserire la pompa nel serbatoio (Harvester)`;
         } else if (dispDist <= 3.2) {
-          nextFuelPrompt = 'Premi E per riagganciare la pistola alla colonnina';
+          nextFuelPrompt = `Premi ${interactKeyLabel} per riagganciare la pistola alla colonnina`;
         }
       } else if (
         store.pumpNozzleState === 'inserted_truck' &&
         nearFuelTarget === 'truck' &&
         nearFuelTargetDist <= 3.2
       ) {
-        nextFuelPrompt = 'Premi E per estrarre la pistola dal serbatoio (Camion)';
+        nextFuelPrompt = `Premi ${interactKeyLabel} per estrarre la pistola dal serbatoio (Camion)`;
       } else if (
         store.pumpNozzleState === 'inserted_harvester' &&
         nearFuelTarget === 'harvester' &&
         nearFuelTargetDist <= 3.2
       ) {
-        nextFuelPrompt = "Premi E per estrarre la pistola dal serbatoio (Harvester)";
+        nextFuelPrompt = `Premi ${interactKeyLabel} per estrarre la pistola dal serbatoio (Harvester)`;
       }
     }
 
@@ -882,7 +918,7 @@ export function PlayerCharacter() {
     );
 
     // 3. Jump & terrain height anchoring + jump/land audio
-    if (keys.has('Space') && groundedRef.current && !modalOpen) {
+    if (isActionHeld(keys, kb.jump) && groundedRef.current && !modalOpen) {
       velYRef.current = JUMP_VELOCITY;
       groundedRef.current = false;
       audioEngine.playJump();
@@ -949,7 +985,7 @@ export function PlayerCharacter() {
     swingAnimRef.current = Math.max(0, swingAnimRef.current - dt * swingDecay);
 
     const canUseCuttingTool = !holdingNozzle && store.activeHotbarSlot === 1;
-    const wantsChop = canUseCuttingTool && (mouseDownLeftRef.current || keys.has('KeyF')) && !modalOpen;
+    const wantsChop = canUseCuttingTool && mouseDownLeftRef.current && !modalOpen;
 
     // Passive thermal cooling for chainsaws vs arm stamina recovery for axes
     if (tool.isChainsaw) {
@@ -1018,6 +1054,18 @@ export function PlayerCharacter() {
         if (!isFirstPerson) {
           worldSim.playerYaw = Math.atan2(dx, dz);
         }
+        // Spawn ballistic 3D wood chips & sawdust bursting out of the cut point
+        const cutY =
+          forest.posY[bestIdx] + (forest.state[bestIdx] === TreeState.Stump ? 0.52 : 1.15);
+        spawnWoodChips(
+          sp,
+          forest.posX[bestIdx] - (dx / (Math.hypot(dx, dz) || 1)) * 0.35,
+          cutY,
+          forest.posZ[bestIdx] - (dz / (Math.hypot(dx, dz) || 1)) * 0.35,
+          -dx,
+          -dz,
+          tool.isChainsaw ? 7 : 10
+        );
         const res = damageTree(forest, bestIdx, effDmg, dx, dz);
         if (res) {
           if (res.felled || res.stumpCleared) {

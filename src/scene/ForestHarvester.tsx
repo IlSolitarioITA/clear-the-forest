@@ -16,12 +16,13 @@ import {
   SAWMILL_INTAKE_POS,
   TreeSpecies,
 } from '../config/constants';
+import { isActionHeld, isKeyCodeMatch } from '../config/keybindings';
 import { getHarvesterSpec } from '../config/upgrades';
 import { audioEngine } from '../engine/audioEngine';
 import { STATIC_BOX_COLLIDERS } from '../engine/collisionSystem';
 import { damageTree, getForestData, queryChoppableTargetsInRadius } from '../engine/forestData';
 import { getTerrainHeight } from '../engine/terrainMath';
-import { spawnFlyingLog, worldSim } from '../engine/worldSim';
+import { spawnFlyingLog, spawnWoodChips, worldSim } from '../engine/worldSim';
 import { useGameStore } from '../store/gameStore';
 
 const MAX_CARGO_VISUAL = 80;
@@ -90,8 +91,9 @@ export function ForestHarvester() {
     const onKeyDown = (e: KeyboardEvent) => {
       const s = useGameStore.getState();
       if (!s.inHarvester || s.settingsOpen || s.upgradeModalOpen || s.legalModalOpen) return;
+      const kb = s.keybindings;
 
-      if (e.code === 'KeyF' && !e.repeat) {
+      if (isKeyCodeMatch(e.code, kb.vehicleToggle) && !e.repeat) {
         e.stopImmediatePropagation();
         clearInputs();
         // Place player safely to the left of the harvester cabin upon exit
@@ -103,7 +105,7 @@ export function ForestHarvester() {
         return;
       }
 
-      if (e.code === 'KeyG' && !e.repeat) {
+      if (isKeyCodeMatch(e.code, kb.loadTruck) && !e.repeat) {
         s.useJerrycan();
         return;
       }
@@ -180,17 +182,18 @@ export function ForestHarvester() {
     let cuttingNow = false;
 
     if (driving) {
+      const kb = store.keybindings;
       let fwd = 0;
       let turn = 0;
-      if (keys.has('KeyW') || keys.has('ArrowUp')) fwd += 1;
-      if (keys.has('KeyS') || keys.has('ArrowDown')) fwd -= 0.78;
-      if (keys.has('KeyA') || keys.has('ArrowLeft')) turn += 1;
-      if (keys.has('KeyD') || keys.has('ArrowRight')) turn -= 1;
+      if (isActionHeld(keys, kb.moveForward) || keys.has('ArrowUp')) fwd += 1;
+      if (isActionHeld(keys, kb.moveBack) || keys.has('ArrowDown')) fwd -= 0.78;
+      if (isActionHeld(keys, kb.moveLeft) || keys.has('ArrowLeft')) turn += 1;
+      if (isActionHeld(keys, kb.moveRight) || keys.has('ArrowRight')) turn -= 1;
       if (keys.has('KeyQ')) camYawOffsetRef.current += dt * 1.8;
       if (keys.has('KeyE')) camYawOffsetRef.current -= dt * 1.8;
 
       const hasFuel = store.harvesterFuel > 0.05;
-      const turbo = hasFuel && (keys.has('ShiftLeft') || keys.has('ShiftRight'));
+      const turbo = hasFuel && isActionHeld(keys, kb.sprint);
       // If empty, Harvester crawls at 22% limp speed and cannot cut
       const moveSpeed = spec.driveSpeed * (hasFuel ? (turbo ? 1.42 : 1.0) : 0.22);
       throttle = Math.abs(fwd) * (hasFuel ? (turbo ? 1.4 : 1.0) : 0.2);
@@ -265,6 +268,15 @@ export function ForestHarvester() {
           const maxSimultaneous = Math.min(3, nearCount);
           for (let i = 0; i < maxSimultaneous; i++) {
             const idx = _nearbyBuf[i];
+            spawnWoodChips(
+              forest.species[idx] as TreeSpecies,
+              forest.posX[idx],
+              forest.posY[idx] + 1.15,
+              forest.posZ[idx],
+              -sinY,
+              -cosY,
+              6
+            );
             const res = damageTree(forest, idx, tickDamage, sinY, cosY);
             if (res && res.felled) {
               const cargoLogs = res.species === TreeSpecies.Redwood ? 3 : 2;

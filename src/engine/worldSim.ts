@@ -4,6 +4,7 @@ import { FUEL_STATION_X, FUEL_STATION_Z, TreeSpecies } from '../config/constants
 export const MAX_FALLING_TREES = 32;
 export const MAX_GROUND_LOGS = 256;
 export const MAX_LEAF_PARTICLES = 240;
+export const MAX_WOOD_CHIPS = 160;
 export const MAX_FLYING_LOGS = 32;
 export const MAX_HOSE_LENGTH = 9.4;
 
@@ -71,6 +72,24 @@ export interface LeafParticleSlot {
   scale: number;
   life: number;
   maxLife: number;
+}
+
+export interface WoodChipSlot {
+  active: boolean;
+  species: TreeSpecies;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  rotX: number;
+  rotY: number;
+  rotZ: number;
+  scale: number;
+  life: number;
+  maxLife: number;
+  grounded: boolean;
 }
 
 export interface FlyingLogSlot {
@@ -177,6 +196,24 @@ export const worldSim = {
     scale: 0.25,
     life: 0,
     maxLife: 1,
+  })),
+
+  woodChips: Array.from({ length: MAX_WOOD_CHIPS }, (): WoodChipSlot => ({
+    active: false,
+    species: TreeSpecies.Pine,
+    x: 0,
+    y: 0,
+    z: 0,
+    vx: 0,
+    vy: 0,
+    vz: 0,
+    rotX: 0,
+    rotY: 0,
+    rotZ: 0,
+    scale: 0.12,
+    life: 0,
+    maxLife: 4.0,
+    grounded: false,
   })),
 
   flyingLogs: Array.from({ length: MAX_FLYING_LOGS }, (): FlyingLogSlot => ({
@@ -307,6 +344,45 @@ export function spawnLeafBurst(
       p.scale = 0.22 + Math.random() * 0.26;
       p.life = 0;
       p.maxLife = 0.85 + Math.random() * 0.75;
+      spawned++;
+    }
+  }
+}
+
+export function spawnWoodChips(
+  species: TreeSpecies,
+  x: number,
+  y: number,
+  z: number,
+  sprayDirX: number,
+  sprayDirZ: number,
+  count: number
+): void {
+  const len = Math.hypot(sprayDirX, sprayDirZ) || 1;
+  const nx = sprayDirX / len;
+  const nz = sprayDirZ / len;
+  let spawned = 0;
+
+  for (let i = 0; i < MAX_WOOD_CHIPS && spawned < count; i++) {
+    const p = worldSim.woodChips[i];
+    if (!p.active) {
+      p.active = true;
+      p.species = species;
+      p.x = x + (Math.random() - 0.5) * 0.35;
+      p.y = y + (Math.random() - 0.5) * 0.25;
+      p.z = z + (Math.random() - 0.5) * 0.35;
+      const spreadAngle = Math.atan2(nx, nz) + (Math.random() - 0.5) * 1.9;
+      const spd = 1.6 + Math.random() * 3.4;
+      p.vx = Math.sin(spreadAngle) * spd;
+      p.vy = 1.6 + Math.random() * 2.8;
+      p.vz = Math.cos(spreadAngle) * spd;
+      p.rotX = Math.random() * Math.PI * 2;
+      p.rotY = Math.random() * Math.PI * 2;
+      p.rotZ = Math.random() * Math.PI * 2;
+      p.scale = 0.75 + Math.random() * 0.75;
+      p.life = 0;
+      p.maxLife = 3.2 + Math.random() * 1.8;
+      p.grounded = false;
       spawned++;
     }
   }

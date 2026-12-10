@@ -9,6 +9,7 @@ import {
   MAX_FALLING_TREES,
   MAX_GROUND_LOGS,
   MAX_LEAF_PARTICLES,
+  MAX_WOOD_CHIPS,
   spawnGroundLog,
   spawnLeafBurst,
   worldSim,
@@ -28,6 +29,11 @@ const _axisY = new THREE.Vector3(0, 1, 0);
 const _axisX = new THREE.Vector3(1, 0, 0);
 const _color = new THREE.Color();
 const _grad = { dhdx: 0, dhdz: 0, slope: 0 };
+const CHIP_TINTS: Record<TreeSpecies, THREE.Color> = {
+  [TreeSpecies.Pine]: new THREE.Color('#e2c191'),
+  [TreeSpecies.Oak]: new THREE.Color('#d2a874'),
+  [TreeSpecies.Redwood]: new THREE.Color('#c97a5b'),
+};
 
 function shortestAngleDiff(target: number, current: number): number {
   let d = target - current;
@@ -49,6 +55,19 @@ export function FallingAndLogs() {
 
   const groundLogsRef = useRef<THREE.InstancedMesh>(null);
   const leavesRef = useRef<THREE.InstancedMesh>(null);
+  const woodChipsRef = useRef<THREE.InstancedMesh>(null);
+
+  const chipGeo = useMemo(() => new THREE.BoxGeometry(0.11, 0.032, 0.055), []);
+  const chipMat = useMemo(
+    () =>
+      new THREE.MeshStandardMaterial({
+        color: '#ffffff',
+        roughness: 0.92,
+        metalness: 0.0,
+        envMapIntensity: 0.2,
+      }),
+    []
+  );
 
   // Initialize all pooled instances to scale 0
   useLayoutEffect(() => {
@@ -61,6 +80,7 @@ export function FallingAndLogs() {
       fallRedCanopyRef.current,
       groundLogsRef.current,
       leavesRef.current,
+      woodChipsRef.current,
     ];
     for (const mesh of meshes) {
       if (!mesh) continue;
@@ -392,6 +412,70 @@ export function FallingAndLogs() {
       leafMesh.instanceMatrix.needsUpdate = true;
       if (leafMesh.instanceColor) leafMesh.instanceColor.needsUpdate = true;
     }
+
+    // =========================================================================
+    // 4. BALLISTIC WOOD CHIPS & SAWDUST POOL (fly, land on terrain, fade & recycle)
+    // =========================================================================
+    const chipMesh = woodChipsRef.current;
+    if (chipMesh) {
+      let visibleChips = 0;
+      for (let i = 0; i < MAX_WOOD_CHIPS; i++) {
+        const c = worldSim.woodChips[i];
+        if (!c.active) continue;
+
+        c.life += dt;
+        if (c.life >= c.maxLife) {
+          c.active = false;
+          continue;
+        }
+
+        if (!c.grounded) {
+          c.vy -= 17.5 * dt;
+          c.x += c.vx * dt;
+          c.y += c.vy * dt;
+          c.z += c.vz * dt;
+          c.rotX += dt * 9.5;
+          c.rotY += dt * 7.2;
+          c.rotZ += dt * 6.4;
+
+          const floorY = getTerrainHeight(c.x, c.z) + 0.022;
+          if (c.y <= floorY) {
+            c.y = floorY;
+            if (Math.abs(c.vy) > 1.4) {
+              c.vy = -c.vy * 0.22;
+              c.vx *= 0.45;
+              c.vz *= 0.45;
+            } else {
+              c.vy = 0;
+              c.vx = 0;
+              c.vz = 0;
+              c.rotX = 0;
+              c.rotZ = 0;
+              c.grounded = true;
+            }
+          }
+        }
+
+        // Stay crisp on the ground, then shrink smoothly in the final 0.75s
+        const remaining = c.maxLife - c.life;
+        const shrink = remaining < 0.75 ? Math.max(0.01, remaining / 0.75) : 1.0;
+        _pos.set(c.x, c.y, c.z);
+        _euler.set(c.rotX, c.rotY, c.rotZ);
+        _quat.setFromEuler(_euler);
+        _scale.setScalar(c.scale * shrink);
+        _mat.compose(_pos, _quat, _scale);
+
+        chipMesh.setMatrixAt(visibleChips, _mat);
+        chipMesh.setColorAt(visibleChips, CHIP_TINTS[c.species]);
+        visibleChips++;
+      }
+
+      for (let j = visibleChips; j < MAX_WOOD_CHIPS; j++) {
+        chipMesh.setMatrixAt(j, _zeroMatrix);
+      }
+      chipMesh.instanceMatrix.needsUpdate = true;
+      if (chipMesh.instanceColor) chipMesh.instanceColor.needsUpdate = true;
+    }
   });
 
   return (
@@ -450,6 +534,13 @@ export function FallingAndLogs() {
       <instancedMesh
         ref={leavesRef}
         args={[assets.leafGeometry, assets.staticCanopyMaterial, MAX_LEAF_PARTICLES]}
+      />
+
+      {/* Ballistic Wood Chips & Sawdust Pool */}
+      <instancedMesh
+        ref={woodChipsRef}
+        args={[chipGeo, chipMat, MAX_WOOD_CHIPS]}
+        castShadow
       />
     </group>
   );

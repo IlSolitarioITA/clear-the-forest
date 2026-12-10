@@ -41,6 +41,8 @@ const _normal = new THREE.Vector3();
 const _binormal = new THREE.Vector3();
 const _up = new THREE.Vector3(0, 1, 0);
 const _portPos = new THREE.Vector3();
+const _pumpTipPos = new THREE.Vector3();
+const _pumpTargetPos = new THREE.Vector3();
 
 function createDynamicHoseGeometry(): THREE.BufferGeometry {
   const ringCount = HOSE_SEGMENTS + 1;
@@ -217,6 +219,7 @@ export function FuelStationPump({ unlocked }: { unlocked: boolean }) {
     }
 
     // 1. Update Fuel Station Hose & Inserted Nozzle (when station is unlocked)
+    let pumpStreamActive = false;
     if (unlocked) {
       const insertedGrp = insertedNozzleRef.current;
       let isPumpingNow = false;
@@ -257,6 +260,9 @@ export function FuelStationPump({ unlocked }: { unlocked: boolean }) {
         if (s.truckFuel < maxFuel - 0.05) {
           if (s.money >= Math.ceil(1.5 * PUMP_COST_PER_LITER)) {
             isPumpingNow = true;
+            pumpStreamActive = true;
+            _pumpTipPos.set(_portPos.x + outX * 0.16, _portPos.y + 0.08, _portPos.z + outZ * 0.16);
+            _pumpTargetPos.set(_portPos.x - outX * 0.05, _portPos.y - 0.03, _portPos.z - outZ * 0.05);
             pumpTickRef.current -= dt;
             if (pumpTickRef.current <= 0) {
               pumpTickRef.current = 0.12;
@@ -300,6 +306,9 @@ export function FuelStationPump({ unlocked }: { unlocked: boolean }) {
         if (s.harvesterFuel < HARVESTER_MAX_FUEL - 0.05) {
           if (s.money >= Math.ceil(1.5 * PUMP_COST_PER_LITER)) {
             isPumpingNow = true;
+            pumpStreamActive = true;
+            _pumpTipPos.set(_portPos.x + outX * 0.16, _portPos.y + 0.08, _portPos.z + outZ * 0.16);
+            _pumpTargetPos.set(_portPos.x - outX * 0.05, _portPos.y - 0.03, _portPos.z - outZ * 0.05);
             pumpTickRef.current -= dt;
             if (pumpTickRef.current <= 0) {
               pumpTickRef.current = 0.12;
@@ -386,19 +395,28 @@ export function FuelStationPump({ unlocked }: { unlocked: boolean }) {
       }
     }
 
-    // 3. Animated Fuel Droplets Stream during Jerrycan Pouring (InstancedMesh)
+    // 3. Animated Fuel Stream & Droplets during Jerrycan Pouring OR Active Pump Dispensing (InstancedMesh)
     const drops = dropsMeshRef.current;
     if (drops) {
-      if (worldSim.pouringJerrycan) {
+      if (worldSim.pouringJerrycan || pumpStreamActive) {
+        const origin = worldSim.pouringJerrycan ? worldSim.pourOriginPos : _pumpTipPos;
+        const target = worldSim.pouringJerrycan ? worldSim.pourTargetPos : _pumpTargetPos;
+        const speed = pumpStreamActive ? 5.2 : 2.8;
+        const spread = pumpStreamActive ? 0.022 : 0.014;
+
         for (let i = 0; i < MAX_FUEL_DROPS; i++) {
-          const phase = (elapsed * 2.8 + i / MAX_FUEL_DROPS) % 1;
-          _pos.lerpVectors(worldSim.pourOriginPos, worldSim.pourTargetPos, phase);
-          // Slight parabolic gravity arc + subtle lateral shimmer
-          _pos.y += Math.sin(phase * Math.PI) * 0.08 - phase * phase * 0.06;
-          _pos.x += Math.sin(elapsed * 18 + i * 2.1) * 0.014;
-          _pos.z += Math.cos(elapsed * 16 + i * 1.7) * 0.014;
+          const phase = (elapsed * speed + i / MAX_FUEL_DROPS) % 1;
+          _pos.lerpVectors(origin, target, phase);
+          if (worldSim.pouringJerrycan) {
+            _pos.y += Math.sin(phase * Math.PI) * 0.08 - phase * phase * 0.06;
+          } else {
+            // Slight pressurized spray arc + splash ring near the tank neck
+            _pos.y += Math.sin(phase * Math.PI) * 0.035;
+          }
+          _pos.x += Math.sin(elapsed * 22 + i * 2.1) * spread;
+          _pos.z += Math.cos(elapsed * 19 + i * 1.7) * spread;
           _quat.identity();
-          const dropScale = 0.75 + Math.sin(phase * Math.PI) * 0.55;
+          const dropScale = (pumpStreamActive ? 0.9 : 0.75) + Math.sin(phase * Math.PI) * 0.55;
           _scale.set(dropScale, dropScale * 1.45, dropScale);
           _mat.compose(_pos, _quat, _scale);
           drops.setMatrixAt(i, _mat);

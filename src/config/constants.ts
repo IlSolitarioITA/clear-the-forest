@@ -38,9 +38,9 @@ export const FUEL_ZONE_HALF_W = 4.2;
 export const FUEL_ZONE_HALF_D = 3.8;
 export const HARVESTER_MAX_FUEL = 100;
 export const MAX_JERRYCANS = 5;
-export const JERRYCAN_FUEL_AMOUNT = 35; // +35% tank per portable jerrycan
-export const JERRYCAN_COST = 42; // $1.20/L (2x pump price for field autonomy)
-export const PUMP_COST_PER_LITER = 0.6; // $60 for full 100L tank at the station
+export const JERRYCAN_FUEL_AMOUNT = 35; // +35L per portable jerrycan
+export const JERRYCAN_COST = 85; // ~$2.43/L (>2x pump price for field autonomy)
+export const PUMP_COST_PER_LITER = 1.15; // $115 for full 100L harvester tank at station
 
 export const FOLIAGE_PBR = {
   roughness: 0.92,
@@ -81,7 +81,7 @@ export const SPECIES_CONFIG = [
     minSpacing: 3.1,
     baseHp: 40,
     hardness: 1.0,
-    woodValue: 6,
+    woodValue: 4,
     logWeight: 1,
     minLogs: 2,
     maxLogs: 3,
@@ -100,7 +100,7 @@ export const SPECIES_CONFIG = [
     minSpacing: 4.1,
     baseHp: 95,
     hardness: 1.65,
-    woodValue: 18,
+    woodValue: 14,
     logWeight: 2,
     minLogs: 3,
     maxLogs: 3,
@@ -119,7 +119,7 @@ export const SPECIES_CONFIG = [
     minSpacing: 5.4,
     baseHp: 240,
     hardness: 2.8,
-    woodValue: 58,
+    woodValue: 46,
     logWeight: 4,
     minLogs: 4,
     maxLogs: 4,

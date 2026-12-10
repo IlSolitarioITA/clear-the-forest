@@ -13,6 +13,13 @@ import {
   type ShadowQuality,
 } from '../config/constants';
 import {
+  DEFAULT_KEYBINDINGS,
+  loadKeybindings,
+  saveKeybindings,
+  type KeyAction,
+  type KeybindingsMap,
+} from '../config/keybindings';
+import {
   CARRY_CAPACITY_LEVELS,
   computeLogsWeight,
   getHarvesterSpec,
@@ -149,6 +156,7 @@ interface GameState {
   targetTree: TargetTreeInfo | null;
   lastEarned: { amount: number; id: number } | null;
   graphics: GraphicsSettings;
+  keybindings: KeybindingsMap;
 
   refreshSaveSlots: () => void;
   loadSlot: (slotId: number) => void;
@@ -206,6 +214,9 @@ interface GameState {
   popHarvesterLog: () => TreeSpecies | null;
   pushTruckLog: (species: TreeSpecies) => boolean;
   popTruckLog: () => TreeSpecies | null;
+  loadCarriedLogsIntoTruck: () => TreeSpecies[];
+  setKeybinding: (action: KeyAction, code: string) => void;
+  resetKeybindings: () => void;
   buyUpgrade: (key: UpgradeKey) => boolean;
   equipToolTier: (tier: number) => void;
   saveGame: () => boolean;
@@ -327,6 +338,7 @@ export const useGameStore = create<GameState>((set, get) => ({
   targetTree: null,
   lastEarned: null,
   graphics: bootSavedData ? bootSavedData.graphics : DEFAULT_GRAPHICS,
+  keybindings: loadKeybindings(),
 
   refreshSaveSlots: () => set({ saveSlots: listSaveSlots() }),
 
@@ -881,6 +893,59 @@ export const useGameStore = create<GameState>((set, get) => ({
     const popped = state.truckCargo[state.truckCargo.length - 1];
     set({ truckCargo: state.truckCargo.slice(0, -1) });
     return popped;
+  },
+  loadCarriedLogsIntoTruck: () => {
+    const state = get();
+    if (state.truckLevel <= 0 || state.carriedLogs.length === 0) return [];
+    const maxW = getTruckSpec(state.truckLevel).maxWeight;
+    let curW = computeLogsWeight(state.truckCargo);
+    const loaded: TreeSpecies[] = [];
+    const remaining: TreeSpecies[] = [];
+
+    for (let i = 0; i < state.carriedLogs.length; i++) {
+      const sp = state.carriedLogs[i];
+      const w = SPECIES_CONFIG[sp].logWeight;
+      if (curW + w <= maxW) {
+        curW += w;
+        loaded.push(sp);
+      } else {
+        remaining.push(sp);
+      }
+    }
+
+    if (loaded.length === 0) {
+      audioEngine.playWarningBeep();
+      return [];
+    }
+
+    audioEngine.playLogPickup();
+    set({
+      carriedLogs: remaining,
+      truckCargo: [...state.truckCargo, ...loaded],
+    });
+    scheduleActionSave(() => get().saveGame());
+    return loaded;
+  },
+  setKeybinding: (action, code) => {
+    if (!code || code === 'Escape') return;
+    set((s) => {
+      const next: KeybindingsMap = { ...s.keybindings };
+      const prevCode = next[action];
+      // Swap if another action already uses this key to avoid conflicts
+      for (const k of Object.keys(next) as KeyAction[]) {
+        if (k !== action && next[k] === code) {
+          next[k] = prevCode;
+        }
+      }
+      next[action] = code;
+      saveKeybindings(next);
+      return { keybindings: next };
+    });
+  },
+  resetKeybindings: () => {
+    const fresh = { ...DEFAULT_KEYBINDINGS };
+    saveKeybindings(fresh);
+    set({ keybindings: fresh });
   },
   buyUpgrade: (key) => {
     const s = get();

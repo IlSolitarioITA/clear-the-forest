@@ -4,6 +4,7 @@ import {
   HALF_WORLD,
   SPECIES_CONFIG,
   TreeSpecies,
+  TreeState,
 } from '../config/constants';
 import { type ForestData, querySolidTreesInRadius } from './forestData';
 import { worldSim } from './worldSim';
@@ -245,5 +246,27 @@ export function resolvePlayerCollisions(
     // 4. World perimeter clamp
     pos.x = Math.max(-bound, Math.min(bound, pos.x));
     pos.z = Math.max(-bound, Math.min(bound, pos.z));
+  }
+}
+
+/**
+ * Resolves solid collisions between a driven vehicle (Truck) and STANDING ALIVE trees ONLY.
+ * Stumps (TreeState.Stump) and Cleared slots are deliberately ignored so vehicles drive smoothly
+ * across deforested ground while being forced to cut paths through intact forest.
+ */
+export function resolveVehicleTreeCollisions(
+  pos: { x: number; z: number },
+  vehicleRadius: number,
+  forest: ForestData
+): void {
+  const treeCount = querySolidTreesInRadius(forest, pos.x, pos.z, vehicleRadius + 2.8, _treeQueryBuf);
+  for (let pass = 0; pass < 2; pass++) {
+    for (let i = 0; i < treeCount; i++) {
+      const idx = _treeQueryBuf[i];
+      if (forest.state[idx] !== TreeState.Alive) continue;
+      const sp = forest.species[idx] as TreeSpecies;
+      const trunkR = SPECIES_CONFIG[sp].trunkRadius * forest.scale[idx] * 0.92;
+      resolveCircleCylinder(pos, vehicleRadius, forest.posX[idx], forest.posZ[idx], trunkR);
+    }
   }
 }

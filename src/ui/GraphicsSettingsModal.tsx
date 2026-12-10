@@ -1,8 +1,9 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Download,
   Gauge,
   Home,
+  Keyboard,
   Monitor,
   RotateCcw,
   Save,
@@ -13,6 +14,11 @@ import {
   X,
 } from 'lucide-react';
 import { type ShadowQuality } from '../config/constants';
+import {
+  formatKeyCode,
+  KEY_ACTION_LIST,
+  type KeyAction,
+} from '../config/keybindings';
 import { useGameStore } from '../store/gameStore';
 
 const RENDER_SCALES = [
@@ -44,17 +50,39 @@ export function GraphicsSettingsModal() {
   const importSaveJson = useGameStore((s) => s.importSaveJson);
   const resetGame = useGameStore((s) => s.resetGame);
   const returnToHome = useGameStore((s) => s.returnToHome);
+  const keybindings = useGameStore((s) => s.keybindings);
+  const setKeybinding = useGameStore((s) => s.setKeybinding);
+  const resetKeybindings = useGameStore((s) => s.resetKeybindings);
   const fps = useGameStore((s) => s.fps);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const [activeTab, setActiveTab] = useState<'graphics' | 'controls'>('graphics');
+  const [listeningAction, setListeningAction] = useState<KeyAction | null>(null);
   const [resetStep, setResetStep] = useState<0 | 1 | 2>(0);
   const [savedFlag, setSavedFlag] = useState(false);
   const [importError, setImportError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!listeningAction) return;
+    const onCaptureKey = (e: KeyboardEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.code === 'Escape') {
+        setListeningAction(null);
+        return;
+      }
+      setKeybinding(listeningAction, e.code);
+      setListeningAction(null);
+    };
+    window.addEventListener('keydown', onCaptureKey, { capture: true });
+    return () => window.removeEventListener('keydown', onCaptureKey, { capture: true });
+  }, [listeningAction, setKeybinding]);
 
   if (!settingsOpen) return null;
 
   const closeModal = () => {
     setResetStep(0);
+    setListeningAction(null);
     setImportError(null);
     setSettingsOpen(false);
   };
@@ -90,13 +118,17 @@ export function GraphicsSettingsModal() {
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="max-h-[92vh] w-full max-w-md overflow-y-auto rounded-2xl border border-white/15 bg-slate-900/95 p-6 text-white shadow-2xl"
+        className="max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-white/15 bg-slate-900/95 p-6 text-white shadow-2xl"
       >
         {/* Header */}
-        <div className="mb-5 flex items-center justify-between border-b border-white/10 pb-4">
+        <div className="mb-4 flex items-center justify-between border-b border-white/10 pb-3.5">
           <div className="flex items-center gap-2.5">
-            <Monitor className="h-5 w-5 text-emerald-400" />
-            <h2 className="text-lg font-bold tracking-tight">Impostazioni PC &amp; Dati</h2>
+            {activeTab === 'graphics' ? (
+              <Monitor className="h-5 w-5 text-emerald-400" />
+            ) : (
+              <Keyboard className="h-5 w-5 text-emerald-400" />
+            )}
+            <h2 className="text-lg font-bold tracking-tight">Impostazioni &amp; Comandi</h2>
           </div>
 
           <div className="flex items-center gap-3">
@@ -115,6 +147,106 @@ export function GraphicsSettingsModal() {
           </div>
         </div>
 
+        {/* Tab Switcher: Grafica & Dati | Comandi & Tasti */}
+        <div className="mb-4 grid grid-cols-2 gap-1.5 rounded-xl bg-slate-950/80 p-1 ring-1 ring-white/10">
+          <button
+            type="button"
+            onClick={() => {
+              setListeningAction(null);
+              setActiveTab('graphics');
+            }}
+            className={`flex cursor-pointer items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-bold transition ${
+              activeTab === 'graphics'
+                ? 'bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-400/40'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <Monitor className="h-3.5 w-3.5" />
+            Grafica, Audio &amp; Dati
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('controls')}
+            className={`flex cursor-pointer items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-bold transition ${
+              activeTab === 'controls'
+                ? 'bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-400/40'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <Keyboard className="h-3.5 w-3.5" />
+            Comandi &amp; Tasti
+          </button>
+        </div>
+
+        {activeTab === 'controls' ? (
+          <div className="space-y-3">
+            <div className="flex items-center justify-between rounded-xl border border-white/10 bg-slate-800/50 px-3.5 py-2.5 text-xs text-slate-300">
+              <span>
+                Clicca un comando e premi un nuovo tasto per rimapparlo (
+                <span className="font-mono text-white">ESC</span> annulla).
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setListeningAction(null);
+                  resetKeybindings();
+                }}
+                className="ml-2 flex shrink-0 cursor-pointer items-center gap-1 rounded-lg bg-slate-700 px-2.5 py-1.5 text-[11px] font-bold text-slate-100 transition hover:bg-slate-600"
+              >
+                <RotateCcw className="h-3 w-3" />
+                Predefiniti
+              </button>
+            </div>
+
+            {/* Fixed Mouse Action Reference */}
+            <div className="flex items-center justify-between rounded-xl border border-white/10 bg-slate-950/60 px-3.5 py-2 text-xs">
+              <div>
+                <div className="font-semibold text-white">Taglio / Versa Tanica</div>
+                <div className="text-[11px] text-slate-400">
+                  Colpisci alberi (Slot 1) o versa benzina dalla tanica (Slot 2)
+                </div>
+              </div>
+              <kbd className="rounded-lg border border-white/15 bg-slate-800 px-2.5 py-1 font-mono text-xs font-bold text-amber-300">
+                Click Sx
+              </kbd>
+            </div>
+
+            {/* Remappable Keybindings List */}
+            <div className="max-h-[44vh] space-y-1.5 overflow-y-auto pr-1">
+              {KEY_ACTION_LIST.map((meta) => {
+                const isListening = listeningAction === meta.action;
+                return (
+                  <div
+                    key={meta.action}
+                    className={`flex items-center justify-between rounded-xl border px-3.5 py-2 text-xs transition ${
+                      isListening
+                        ? 'border-emerald-400/70 bg-emerald-950/50'
+                        : 'border-white/10 bg-slate-800/45 hover:bg-slate-800/75'
+                    }`}
+                  >
+                    <div className="min-w-0 pr-3">
+                      <div className="font-semibold text-slate-100">{meta.label}</div>
+                      <div className="truncate text-[11px] text-slate-400">{meta.desc}</div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setListeningAction(isListening ? null : meta.action)
+                      }
+                      className={`min-w-20 shrink-0 cursor-pointer rounded-lg border px-2.5 py-1.5 font-mono text-xs font-bold transition ${
+                        isListening
+                          ? 'animate-pulse border-emerald-400 bg-emerald-500/25 text-emerald-200'
+                          : 'border-white/15 bg-slate-900 text-emerald-300 hover:border-emerald-400/50'
+                      }`}
+                    >
+                      {isListening ? 'Premi tasto...' : formatKeyCode(keybindings[meta.action])}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        ) : (
         <div className="space-y-4">
           {/* Render Scale */}
           <div>
@@ -348,6 +480,7 @@ export function GraphicsSettingsModal() {
             </div>
           </div>
         </div>
+        )}
 
         {/* Footer with Privacy & Return to Home button */}
         <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-4">

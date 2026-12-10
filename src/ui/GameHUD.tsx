@@ -27,6 +27,7 @@ import {
   MAX_JERRYCANS,
   SPECIES_CONFIG,
 } from '../config/constants';
+import { formatKeyCode } from '../config/keybindings';
 import {
   computeLogsWeight,
   getEffectiveWoodValue,
@@ -111,6 +112,7 @@ export function GameHUD() {
   const toggleAudioMuted = useGameStore((s) => s.toggleAudioMuted);
   const saveGame = useGameStore((s) => s.saveGame);
   const returnToHome = useGameStore((s) => s.returnToHome);
+  const keybindings = useGameStore((s) => s.keybindings);
 
   const [earnToast, setEarnToast] = useState<number | null>(null);
   const [savedToast, setSavedToast] = useState(false);
@@ -219,6 +221,19 @@ export function GameHUD() {
     targetTree && targetTree.maxHp > 0 ? Math.max(0, (targetTree.hp / targetTree.maxHp) * 100) : 0;
   const targetValue = targetTree ? getEffectiveWoodValue(targetTree.species, valueLevel) : 0;
 
+  // Dynamic formatted key labels from customizable keybindings
+  const kVeh = formatKeyCode(keybindings.vehicleToggle);
+  const kLoad = formatKeyCode(keybindings.loadTruck);
+  const kInt = formatKeyCode(keybindings.interact);
+  const kCam = formatKeyCode(keybindings.cameraToggle);
+  const kUpg = formatKeyCode(keybindings.upgrade);
+  const kMap = formatKeyCode(keybindings.minimap);
+  const kMute = formatKeyCode(keybindings.mute);
+  const kSprint = formatKeyCode(keybindings.sprint);
+  const kTool = formatKeyCode(keybindings.hotbarTool);
+  const kCan = formatKeyCode(keybindings.hotbarJerrycan);
+  const kMove = `${formatKeyCode(keybindings.moveForward)}${formatKeyCode(keybindings.moveLeft)}${formatKeyCode(keybindings.moveBack)}${formatKeyCode(keybindings.moveRight)}`;
+
   if (appScreen !== 'playing') return null;
 
   return (
@@ -280,7 +295,7 @@ export function GameHUD() {
               <Sparkles className="h-4 w-4 text-emerald-400" />
               <span>Upgrade</span>
               <kbd className="rounded bg-slate-800/90 px-1.5 py-0.5 font-mono text-[10px] text-slate-300">
-                U
+                {kUpg}
               </kbd>
               {hasAffordableUpgrade && (
                 <span className="absolute -top-1 -right-1 h-2.5 w-2.5 rounded-full bg-emerald-400 ring-2 ring-slate-950" />
@@ -336,7 +351,7 @@ export function GameHUD() {
             >
               {audioMuted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4 text-emerald-400" />}
               <kbd className="hidden rounded bg-slate-800 px-1 py-0.5 font-mono text-[10px] text-slate-300 sm:inline">
-                N
+                {kMute}
               </kbd>
             </button>
 
@@ -374,7 +389,7 @@ export function GameHUD() {
                 <Camera className="h-3.5 w-3.5 text-emerald-400" />
                 <span>{cameraMode === 'third' ? '3ª' : '1ª'}</span>
                 <kbd className="rounded bg-slate-800 px-1 py-0.5 font-mono text-[10px] text-slate-300">
-                  V
+                  {kCam}
                 </kbd>
               </div>
             )}
@@ -465,7 +480,7 @@ export function GameHUD() {
             <Fuel className="h-4 w-4 shrink-0 animate-pulse text-rose-400" />
             <span>
               Serbatoio vuoto — vai alla Pompa Carburante o premi{' '}
-              <span className="font-mono text-white">G</span> per usare una Tanica ({jerrycans})
+              <span className="font-mono text-white">{kLoad}</span> per usare una Tanica ({jerrycans})
             </span>
           </div>
         )}
@@ -474,9 +489,9 @@ export function GameHUD() {
           <div className="pointer-events-auto flex items-center gap-3 rounded-xl border border-emerald-400/50 bg-emerald-950/85 px-4 py-1.5 text-xs font-semibold text-emerald-200 shadow-lg backdrop-blur-md">
             <Fuel className="h-4 w-4 text-emerald-400" />
             <span>
-              Stazione Carburante ($0.60/L) — Scendi con{' '}
-              <span className="font-mono font-bold text-white">F</span> e prendi la pistola con{' '}
-              <span className="font-mono font-bold text-white">E</span>
+              Stazione Carburante — Scendi con{' '}
+              <span className="font-mono font-bold text-white">{kVeh}</span> e prendi la pistola con{' '}
+              <span className="font-mono font-bold text-white">{kInt}</span>
             </span>
             <button
               type="button"
@@ -505,12 +520,23 @@ export function GameHUD() {
         )}
 
         {!inVehicle && nearTruck && truckLevel > 0 && (
-          <div className="flex items-center gap-2 rounded-xl border border-sky-400/50 bg-slate-950/85 px-4 py-1.5 text-xs font-semibold text-sky-200 shadow-lg backdrop-blur-md">
-            <Truck className="h-4 w-4 text-sky-400" />
-            <span>
-              Premi <span className="font-mono font-bold text-white">F</span> per salire sul{' '}
-              {getTruckSpec(truckLevel).name}
-            </span>
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            <div className="flex items-center gap-2 rounded-xl border border-sky-400/50 bg-slate-950/85 px-4 py-1.5 text-xs font-semibold text-sky-200 shadow-lg backdrop-blur-md">
+              <Truck className="h-4 w-4 text-sky-400" />
+              <span>
+                Premi <span className="font-mono font-bold text-white">{kVeh}</span> per salire sul{' '}
+                {getTruckSpec(truckLevel).name}
+              </span>
+            </div>
+            {carriedCount > 0 && (
+              <div className="flex items-center gap-2 rounded-xl border border-emerald-400/60 bg-emerald-950/90 px-4 py-1.5 text-xs font-bold text-emerald-200 shadow-lg backdrop-blur-md">
+                <Backpack className="h-4 w-4 text-emerald-400" />
+                <span>
+                  Premi <span className="font-mono text-white">{kLoad}</span> per caricare i tronchi
+                  nel camion ({carriedCount})
+                </span>
+              </div>
+            )}
           </div>
         )}
 
@@ -518,7 +544,7 @@ export function GameHUD() {
           <div className="flex items-center gap-2 rounded-xl border border-amber-400/50 bg-slate-950/85 px-4 py-1.5 text-xs font-semibold text-amber-200 shadow-lg backdrop-blur-md">
             <Truck className="h-4 w-4 text-amber-400" />
             <span>
-              Premi <span className="font-mono font-bold text-white">F</span> per salire
+              Premi <span className="font-mono font-bold text-white">{kVeh}</span> per salire
               sull&apos;Harvester Forestale
             </span>
           </div>
@@ -528,8 +554,8 @@ export function GameHUD() {
           <div className="flex items-center gap-2 rounded-xl border border-emerald-400/50 bg-emerald-950/85 px-4 py-1.5 text-xs font-semibold text-emerald-200 shadow-lg backdrop-blur-md">
             <Sparkles className="h-3.5 w-3.5 text-emerald-400" />
             <span>
-              Chiosco Upgrade — Premi <span className="font-mono font-bold text-white">E</span> o{' '}
-              <span className="font-mono font-bold text-white">U</span> per potenziare
+              Chiosco Upgrade — Premi <span className="font-mono font-bold text-white">{kInt}</span>{' '}
+              o <span className="font-mono font-bold text-white">{kUpg}</span> per potenziare
             </span>
           </div>
         )}
@@ -752,38 +778,41 @@ export function GameHUD() {
           <div className="rounded-xl border border-white/10 bg-slate-950/70 px-3.5 py-2 text-xs text-slate-300 backdrop-blur-md">
             {inHarvester ? (
               <>
-                <span className="font-semibold text-amber-300">WASD</span> Guida
+                <span className="font-semibold text-amber-300">{kMove}</span> Guida
                 <span className="mx-1.5 text-slate-600">|</span>
-                <span className="font-semibold text-white">Shift</span> Turbo
+                <span className="font-semibold text-white">{kSprint}</span> Turbo
                 <span className="mx-1.5 text-slate-600">|</span>
-                <span className="font-semibold text-amber-300">G</span> Tanica
+                <span className="font-semibold text-amber-300">{kLoad}</span> Tanica
                 <span className="mx-1.5 text-slate-600">|</span>
-                <span className="font-semibold text-sky-300">F</span> Scendi
+                <span className="font-semibold text-sky-300">{kVeh}</span> Scendi
               </>
             ) : inTruck ? (
               <>
-                <span className="font-semibold text-sky-300">WASD</span> Guida Camion
+                <span className="font-semibold text-sky-300">{kMove}</span> Guida Camion
                 <span className="mx-1.5 text-slate-600">|</span>
-                <span className="font-semibold text-white">Shift</span> Turbo
+                <span className="font-semibold text-white">{kSprint}</span> Turbo
                 <span className="mx-1.5 text-slate-600">|</span>
-                <span className="font-semibold text-amber-300">G</span> Tanica
+                <span className="font-semibold text-amber-300">{kLoad}</span> Tanica
                 <span className="mx-1.5 text-slate-600">|</span>
-                <span className="font-semibold text-sky-300">F</span> Scendi
+                <span className="font-semibold text-sky-300">{kVeh}</span> Scendi
               </>
             ) : (
               <>
-                <span className="font-semibold text-emerald-400">WASD</span> Muovi
+                <span className="font-semibold text-emerald-400">{kMove}</span> Muovi
                 <span className="mx-1.5 text-slate-600">|</span>
-                <span className="font-semibold text-amber-300">1/2</span> Mano
+                <span className="font-semibold text-amber-300">
+                  {kTool}/{kCan}
+                </span>{' '}
+                Mano
                 <span className="mx-1.5 text-slate-600">|</span>
                 <span className="font-semibold text-amber-300">Click Sx</span>{' '}
                 {activeHotbarSlot === 2 ? 'Versa' : 'Taglia'}
                 <span className="mx-1.5 text-slate-600">|</span>
-                <span className="font-semibold text-emerald-300">E</span> Pompa / Raccogli
+                <span className="font-semibold text-emerald-300">{kInt}</span> Pompa / Raccogli
                 <span className="mx-1.5 text-slate-600">|</span>
-                <span className="font-semibold text-sky-300">V</span> 1ª/3ª
+                <span className="font-semibold text-sky-300">{kCam}</span> 1ª/3ª
                 <span className="mx-1.5 text-slate-600">|</span>
-                <span className="font-semibold text-slate-200">M</span> Mappa
+                <span className="font-semibold text-slate-200">{kMap}</span> Mappa
               </>
             )}
           </div>
@@ -812,7 +841,7 @@ export function GameHUD() {
                 title="Seleziona Attrezzo di Taglio [1]"
               >
                 <kbd className="absolute top-1 right-1.5 rounded bg-slate-800/90 px-1 py-0.5 font-mono text-[9px] font-bold text-slate-300">
-                  1
+                  {kTool}
                 </kbd>
                 <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-amber-500/15 text-amber-400">
                   <Axe className="h-4 w-4" />
@@ -843,7 +872,7 @@ export function GameHUD() {
                 title="Seleziona Tanica di Benzina [2]"
               >
                 <kbd className="absolute top-1 right-1.5 rounded bg-slate-800/90 px-1 py-0.5 font-mono text-[9px] font-bold text-slate-300">
-                  2
+                  {kCan}
                 </kbd>
                 <div
                   className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${

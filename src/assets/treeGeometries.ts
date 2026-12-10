@@ -100,7 +100,7 @@ function buildNormalMapFromHeight(heightField: Float32Array, size: number, stren
 function createBarkTextures(
   species: 'pine' | 'oak' | 'redwood'
 ): { map: THREE.DataTexture; normalMap: THREE.DataTexture } {
-  const size = 128;
+  const size = 256;
   const colorData = new Uint8Array(size * size * 4);
   const heightField = new Float32Array(size * size);
 
@@ -170,7 +170,7 @@ function createBarkTextures(
   map.repeat.set(2, species === 'redwood' ? 5 : 2);
   map.needsUpdate = true;
 
-  const normalMap = buildNormalMapFromHeight(heightField, size, species === 'redwood' ? 3.2 : 2.6);
+  const normalMap = buildNormalMapFromHeight(heightField, size, species === 'redwood' ? 3.8 : 3.1);
   normalMap.repeat.set(2, species === 'redwood' ? 5 : 2);
 
   return { map, normalMap };

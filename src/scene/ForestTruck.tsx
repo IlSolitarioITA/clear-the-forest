@@ -15,11 +15,13 @@ import {
   HALF_WORLD,
   SAWMILL_INTAKE_POS,
 } from '../config/constants';
+import { isActionHeld, isKeyCodeMatch } from '../config/keybindings';
 import { getTruckSpec } from '../config/upgrades';
 import { audioEngine } from '../engine/audioEngine';
-import { STATIC_BOX_COLLIDERS } from '../engine/collisionSystem';
+import { resolveVehicleTreeCollisions, STATIC_BOX_COLLIDERS } from '../engine/collisionSystem';
+import { getForestData } from '../engine/forestData';
 import { getTerrainHeight } from '../engine/terrainMath';
-import { MAX_GROUND_LOGS, spawnFlyingLog, worldSim } from '../engine/worldSim';
+import { spawnFlyingLog, worldSim } from '../engine/worldSim';
 import { useGameStore } from '../store/gameStore';
 
 const MAX_TRUCK_VISUAL = 80;
@@ -33,6 +35,7 @@ const _lookTarget = new THREE.Vector3();
 
 export function ForestTruck() {
   const { camera, gl } = useThree();
+  const forest = useMemo(() => getForestData(), []);
   const assets = useMemo(() => getTreeAssets(), []);
   const truckLevel = useGameStore((s) => s.truckLevel);
 
@@ -80,8 +83,9 @@ export function ForestTruck() {
     const onKeyDown = (e: KeyboardEvent) => {
       const s = useGameStore.getState();
       if (!s.inTruck || s.settingsOpen || s.upgradeModalOpen || s.legalModalOpen) return;
+      const kb = s.keybindings;
 
-      if (e.code === 'KeyF' && !e.repeat) {
+      if (isKeyCodeMatch(e.code, kb.vehicleToggle) && !e.repeat) {
         e.stopImmediatePropagation();
         clearInputs();
         const exitX = worldSim.truckPos.x - Math.cos(worldSim.truckYaw) * 3.1;
@@ -92,7 +96,7 @@ export function ForestTruck() {
         return;
       }
 
-      if (e.code === 'KeyG' && !e.repeat) {
+      if (isKeyCodeMatch(e.code, kb.loadTruck) && !e.repeat) {
         s.useJerrycan();
         return;
       }
@@ -159,17 +163,18 @@ export function ForestTruck() {
     }
 
     if (driving) {
+      const kb = store.keybindings;
       let fwd = 0;
       let turn = 0;
-      if (keys.has('KeyW') || keys.has('ArrowUp')) fwd += 1;
-      if (keys.has('KeyS') || keys.has('ArrowDown')) fwd -= 0.72;
-      if (keys.has('KeyA') || keys.has('ArrowLeft')) turn += 1;
-      if (keys.has('KeyD') || keys.has('ArrowRight')) turn -= 1;
+      if (isActionHeld(keys, kb.moveForward) || keys.has('ArrowUp')) fwd += 1;
+      if (isActionHeld(keys, kb.moveBack) || keys.has('ArrowDown')) fwd -= 0.72;
+      if (isActionHeld(keys, kb.moveLeft) || keys.has('ArrowLeft')) turn += 1;
+      if (isActionHeld(keys, kb.moveRight) || keys.has('ArrowRight')) turn -= 1;
       if (keys.has('KeyQ')) camYawOffsetRef.current += dt * 1.8;
       if (keys.has('KeyE')) camYawOffsetRef.current -= dt * 1.8;
 
       const hasFuel = store.truckFuel > 0.05;
-      const turbo = hasFuel && (keys.has('ShiftLeft') || keys.has('ShiftRight'));
+      const turbo = hasFuel && isActionHeld(keys, kb.sprint);
       // Empty tank drops Truck to 18% limp speed until refueled
       const moveSpeed = spec.driveSpeed * (hasFuel ? (turbo ? 1.35 : 1.0) : 0.18);
 
@@ -211,6 +216,9 @@ export function ForestTruck() {
       const tryZ = Math.max(-bound, Math.min(bound, rawZ));
       if (!checkBlocked(worldSim.truckPos.x, tryZ)) worldSim.truckPos.z = tryZ;
 
+      // Solid collision against STANDING ALIVE trees (while deliberately passing over stumps!)
+      resolveVehicleTreeCollisions(worldSim.truckPos, 1.55, forest);
+
       if (hitEdge) {
         store.triggerEdgeMeme();
       }
@@ -234,7 +242,7 @@ export function ForestTruck() {
         }
       }
 
-      // Fuel Station bay detection (step out with F to grab the physical pump nozzle!)
+      // Fuel Station bay detection (step out with vehicleToggle key to grab the physical pump nozzle!)
       const inFuelBay =
         Math.abs(worldSim.truckPos.x - FUEL_STATION_X) <= FUEL_ZONE_HALF_W &&
         Math.abs(worldSim.truckPos.z - FUEL_STATION_Z) <= FUEL_ZONE_HALF_D;
@@ -242,22 +250,6 @@ export function ForestTruck() {
       if (inFuelBay !== lastInFuelZoneRef.current) {
         lastInFuelZoneRef.current = inFuelBay;
         store.setInFuelZone(inFuelBay);
-      }
-
-      // Auto-collect fallen ground logs within pickupRadius into Truck flatbed (respecting species weight!)
-      const rSq = spec.pickupRadius * spec.pickupRadius;
-      for (let i = 0; i < MAX_GROUND_LOGS; i++) {
-        const log = worldSim.groundLogs[i];
-        if (!log.active || log.age < 0.25) continue;
-        const dx = worldSim.truckPos.x - log.x;
-        const dz = worldSim.truckPos.z - log.z;
-        if (dx * dx + dz * dz <= rSq) {
-          if (useGameStore.getState().pushTruckLog(log.species)) {
-            log.active = false;
-          } else {
-            break;
-          }
-        }
       }
 
       // Smooth 3rd-person follow camera behind Truck
@@ -351,23 +343,7 @@ export function ForestTruck() {
   if (truckLevel <= 0) return null;
 
   return (
-    <group
-      ref={rootRef}
-      name="forest-truck"
-      onClick={(e) => {
-        e.stopPropagation();
-        const s = useGameStore.getState();
-        if (s.inTruck || s.inHarvester || s.settingsOpen || s.upgradeModalOpen || s.legalModalOpen) {
-          return;
-        }
-        const dSq =
-          (worldSim.playerPos.x - worldSim.truckPos.x) ** 2 +
-          (worldSim.playerPos.z - worldSim.truckPos.z) ** 2;
-        if (dSq <= 7.5 * 7.5) {
-          s.setInTruck(true);
-        }
-      }}
-    >
+    <group ref={rootRef} name="forest-truck">
       <TruckModel tier={(truckLevel === 1 ? 1 : truckLevel === 2 ? 2 : 3) as 1 | 2 | 3} />
       <instancedMesh
         ref={cargoMeshRef}

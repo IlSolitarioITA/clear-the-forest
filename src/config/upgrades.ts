@@ -3,7 +3,7 @@ import { SPECIES_CONFIG, TreeSpecies } from './constants';
 export type UpgradeKey = 'carry' | 'tool' | 'speed' | 'value' | 'harvester' | 'truck' | 'drone';
 
 export const CARRY_CAPACITY_LEVELS = [4, 7, 11, 16, 22, 30, 40] as const;
-export const CARRY_UPGRADE_COSTS = [45, 130, 320, 720, 1550, 3200] as const;
+export const CARRY_UPGRADE_COSTS = [75, 220, 580, 1450, 3400, 7800] as const;
 export const MAX_CARRY_LEVEL = CARRY_CAPACITY_LEVELS.length - 1;
 
 export interface ToolTierSpec {
@@ -56,7 +56,7 @@ export const TOOL_TIERS: readonly ToolTierSpec[] = [
     staminaRecovery: 0.34,
     heatPerCut: 0,
     coolRate: 1.0,
-    cost: 90,
+    cost: 160,
   },
   {
     tier: 3,
@@ -71,7 +71,7 @@ export const TOOL_TIERS: readonly ToolTierSpec[] = [
     staminaRecovery: 1.0,
     heatPerCut: 0.11,
     coolRate: 0.38,
-    cost: 360,
+    cost: 820,
   },
   {
     tier: 4,
@@ -86,7 +86,7 @@ export const TOOL_TIERS: readonly ToolTierSpec[] = [
     staminaRecovery: 1.0,
     heatPerCut: 0.075,
     coolRate: 0.5,
-    cost: 1150,
+    cost: 3200,
   },
   {
     tier: 5,
@@ -101,7 +101,7 @@ export const TOOL_TIERS: readonly ToolTierSpec[] = [
     staminaRecovery: 1.0,
     heatPerCut: 0.048,
     coolRate: 0.7,
-    cost: 3400,
+    cost: 11500,
   },
 ] as const;
 
@@ -117,9 +117,9 @@ export interface HarvesterLevelSpec {
 }
 
 export const HARVESTER_SPECS: readonly HarvesterLevelSpec[] = [
-  { level: 1, cargoCapacity: 45, cutDamage: 65, driveSpeed: 10.2, fuelEfficiency: 1.0, cost: 2800 },
-  { level: 2, cargoCapacity: 65, cutDamage: 120, driveSpeed: 12.2, fuelEfficiency: 0.82, cost: 6800 },
-  { level: 3, cargoCapacity: 90, cutDamage: 210, driveSpeed: 14.4, fuelEfficiency: 0.65, cost: 14500 },
+  { level: 1, cargoCapacity: 45, cutDamage: 65, driveSpeed: 10.2, fuelEfficiency: 1.0, cost: 14500 },
+  { level: 2, cargoCapacity: 65, cutDamage: 120, driveSpeed: 12.2, fuelEfficiency: 0.82, cost: 38000 },
+  { level: 3, cargoCapacity: 90, cutDamage: 210, driveSpeed: 14.4, fuelEfficiency: 0.65, cost: 92000 },
 ] as const;
 export const MAX_HARVESTER_LEVEL = HARVESTER_SPECS.length;
 
@@ -145,7 +145,7 @@ export const TRUCK_SPECS: readonly TruckTierSpec[] = [
     fuelBurnRate: 1.05,
     driveSpeed: 13.5,
     pickupRadius: 3.6,
-    cost: 950,
+    cost: 1850,
   },
   {
     level: 2,
@@ -156,7 +156,7 @@ export const TRUCK_SPECS: readonly TruckTierSpec[] = [
     fuelBurnRate: 1.25,
     driveSpeed: 15.5,
     pickupRadius: 4.3,
-    cost: 2600,
+    cost: 6400,
   },
   {
     level: 3,
@@ -167,7 +167,7 @@ export const TRUCK_SPECS: readonly TruckTierSpec[] = [
     fuelBurnRate: 1.45,
     driveSpeed: 17.5,
     pickupRadius: 5.0,
-    cost: 6200,
+    cost: 19500,
   },
 ] as const;
 export const MAX_TRUCK_LEVEL = TRUCK_SPECS.length;
@@ -185,14 +185,14 @@ export function computeLogsWeight(logs: readonly TreeSpecies[]): number {
   return w;
 }
 
-export const DRONE_COSTS = [650, 1400, 2800, 5200, 9200, 16000] as const;
+export const DRONE_COSTS = [4500, 10500, 22000, 44000, 82000, 145000] as const;
 export const MAX_DRONES = DRONE_COSTS.length;
 
-export const SPEED_UPGRADE_COSTS = [55, 145, 340, 760, 1600, 3200] as const;
+export const SPEED_UPGRADE_COSTS = [90, 260, 680, 1650, 3900, 8800] as const;
 export const MAX_SPEED_LEVEL = SPEED_UPGRADE_COSTS.length;
 export const SPEED_BONUS_PER_LEVEL = 0.1;
 
-export const VALUE_UPGRADE_COSTS = [70, 190, 460, 1050, 2200, 4400] as const;
+export const VALUE_UPGRADE_COSTS = [140, 420, 1150, 2900, 6800, 15500] as const;
 export const MAX_VALUE_LEVEL = VALUE_UPGRADE_COSTS.length;
 export const VALUE_BONUS_PER_LEVEL = 0.15;
 

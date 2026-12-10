@@ -76,32 +76,32 @@ export function SceneLighting() {
 
   return (
     <>
-      {/* Crisp calibrated blue PC sky (clear horizon, zero milky washout) */}
+      {/* Calibrated natural blue sky with warm horizon scattering */}
       <Sky
         distance={4500}
         sunPosition={[SUN_DIRECTION.x * 100, SUN_DIRECTION.y * 100, SUN_DIRECTION.z * 100]}
-        inclination={0.58}
+        inclination={0.56}
         azimuth={0.22}
-        turbidity={2.1}
-        rayleigh={0.62}
-        mieCoefficient={0.002}
-        mieDirectionalG={0.82}
+        turbidity={2.6}
+        rayleigh={0.72}
+        mieCoefficient={0.0025}
+        mieDirectionalG={0.84}
       />
 
-      {/* Crisp atmospheric depth haze */}
-      <fogExp2 ref={fogRef} attach="fog" args={['#b3d2eb', fogDensity]} />
-      <color attach="background" args={['#9bc5e8']} />
+      {/* Realistic atmospheric horizon depth haze */}
+      <fogExp2 ref={fogRef} attach="fog" args={['#a8cbe6', fogDensity]} />
+      <color attach="background" args={['#94c0e4']} />
 
-      {/* Natural outdoor sky/ground fill */}
-      <hemisphereLight args={['#cce6ff', '#4b5c3a', 0.68]} />
+      {/* Natural outdoor sky-to-forest-floor bounce fill */}
+      <hemisphereLight args={['#c4e0ff', '#3e4f30', 0.78]} />
 
-      {/* Tight ±48m player-following texel-snapped directional sunlight */}
+      {/* Tight ±48m player-following texel-snapped warm afternoon sunlight */}
       <directionalLight
         key={shadowQuality}
         ref={dirLightRef}
         position={[68, 92, 54]}
-        intensity={2.25}
-        color="#fff6e5"
+        intensity={2.45}
+        color="#fff2d6"
         castShadow={castShadows}
         shadow-mapSize-width={shadowMapSize || 1024}
         shadow-mapSize-height={shadowMapSize || 1024}
