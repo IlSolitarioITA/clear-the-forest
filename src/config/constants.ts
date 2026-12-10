@@ -26,9 +26,9 @@ export const DROPOFF_CENTER_X = 5.2;
 export const DROPOFF_CENTER_Z = 4.8;
 export const DROPOFF_HALF_W = 4.1;
 export const DROPOFF_HALF_D = 3.2;
-// Outer loading end of the sawmill roller conveyor -> slides along -X into the shed
+// Outer loading end of the sawmill roller conveyor -> slides along -X through saw into collection bin
 export const SAWMILL_CONVEYOR_START: readonly [number, number, number] = [3.55, 1.38, -2.65];
-export const SAWMILL_CONVEYOR_END: readonly [number, number, number] = [-2.4, 1.38, -2.65];
+export const SAWMILL_CONVEYOR_END: readonly [number, number, number] = [-1.85, 1.38, -2.65];
 export const SAWMILL_INTAKE_POS = SAWMILL_CONVEYOR_START;
 
 export const FOLIAGE_PBR = {

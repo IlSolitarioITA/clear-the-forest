@@ -307,6 +307,44 @@ export function queryTreesInRadius(
 }
 
 /**
+ * O(1) spatial query for all solid trees (standing Alive trees + planted Stumps)
+ * within `radius` meters of (x, z) for player collision resolution.
+ */
+export function querySolidTreesInRadius(
+  forest: ForestData,
+  x: number,
+  z: number,
+  radius: number,
+  out: number[]
+): number {
+  out.length = 0;
+  const rSq = radius * radius;
+  const cellSpan = Math.ceil(radius / SPATIAL_CELL_SIZE);
+  const { gx, gz } = getGridCell(x, z, forest.gridDim);
+
+  for (let dz = -cellSpan; dz <= cellSpan; dz++) {
+    const nz = gz + dz;
+    if (nz < 0 || nz >= forest.gridDim) continue;
+    for (let dx = -cellSpan; dx <= cellSpan; dx++) {
+      const nx = gx + dx;
+      if (nx < 0 || nx >= forest.gridDim) continue;
+      let idx = forest.cellHead[nz * forest.gridDim + nx];
+      while (idx !== -1) {
+        if (forest.state[idx] === TreeState.Alive || forest.state[idx] === TreeState.Stump) {
+          const ddx = forest.posX[idx] - x;
+          const ddz = forest.posZ[idx] - z;
+          if (ddx * ddx + ddz * ddz <= rSq) {
+            out.push(idx);
+          }
+        }
+        idx = forest.nextInCell[idx];
+      }
+    }
+  }
+  return out.length;
+}
+
+/**
  * Applies axe damage to a tree in the TypedArray store.
  * Triggers impact shake, leaf particles, and realistic felling + stump swap at 0 HP.
  */

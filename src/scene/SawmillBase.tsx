@@ -6,8 +6,9 @@ import { getTreeAssets } from '../assets/treeGeometries';
 import {
   SAWMILL_CONVEYOR_END,
   SAWMILL_CONVEYOR_START,
-  SPECIES_CONFIG,
+  TreeSpecies,
 } from '../config/constants';
+import { getEffectiveWoodValue } from '../config/upgrades';
 import { MAX_FLYING_LOGS, worldSim } from '../engine/worldSim';
 import { useGameStore } from '../store/gameStore';
 import { LOG_SCALES, LOG_TINTS } from './FallingAndLogs';
@@ -24,7 +25,31 @@ const LOG_STACK_OFFSETS: ReadonlyArray<[number, number, number]> = [
   [0.35, 1.54, 0],
 ];
 
-const ROLLER_X_POSITIONS = [-2.2, -1.5, -0.8, -0.1, 0.6, 1.3, 2.0, 2.7] as const;
+const ROLLER_X_POSITIONS = [-1.85, -1.2, -0.55, 0.1, 0.75, 1.4, 2.05, 2.7] as const;
+
+// Saw cutting plane in world X (corresponds to local x = -0.35 inside conveyor group)
+const SAW_CUT_WORLD_X = 0.75;
+const BIN_MAX_PIECES = 10;
+const MAX_CUT_PLANKS = MAX_FLYING_LOGS * 2;
+const MAX_SAWDUST = 64;
+
+const PLANK_TINTS: Record<TreeSpecies, THREE.Color> = {
+  [TreeSpecies.Pine]: new THREE.Color('#d8b684'),
+  [TreeSpecies.Oak]: new THREE.Color('#c79b66'),
+  [TreeSpecies.Redwood]: new THREE.Color('#b8684c'),
+};
+
+interface SawdustSlot {
+  active: boolean;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  life: number;
+  maxLife: number;
+}
 
 const _zeroMatrix = new THREE.Matrix4().makeScale(0, 0, 0);
 const _mat = new THREE.Matrix4();
@@ -36,9 +61,45 @@ const _color = new THREE.Color();
 
 export function SawmillBase() {
   const assets = useMemo(() => getTreeAssets(), []);
-  const sawBladeRef = useRef<THREE.Mesh>(null);
+
+  // Refs mutated inside useFrame (zero useState)
+  const sawCarriageRef = useRef<THREE.Group>(null);
+  const sawBladeBarRef = useRef<THREE.Group>(null);
   const rollersGroupRef = useRef<THREE.Group>(null);
   const conveyorLogsRef = useRef<THREE.InstancedMesh>(null);
+  const cutPlanksRef = useRef<THREE.InstancedMesh>(null);
+  const binPivotRef = useRef<THREE.Group>(null);
+  const binFillRef = useRef<THREE.InstancedMesh>(null);
+  const sawdustRef = useRef<THREE.InstancedMesh>(null);
+
+  // Pure ref state for bin fill & auto-empty animation
+  const binCountRef = useRef(0);
+  const binSpeciesRef = useRef<TreeSpecies[]>(new Array(BIN_MAX_PIECES).fill(TreeSpecies.Pine));
+  const binPhaseRef = useRef<'filling' | 'hold' | 'dumping' | 'returning'>('filling');
+  const binTimerRef = useRef(0);
+  const sawPhaseRef = useRef(0);
+  const sawdustCooldownRef = useRef(0);
+
+  const sawdustPoolRef = useRef<SawdustSlot[]>(
+    Array.from({ length: MAX_SAWDUST }, () => ({
+      active: false,
+      x: 0,
+      y: 0,
+      z: 0,
+      vx: 0,
+      vy: 0,
+      vz: 0,
+      life: 0,
+      maxLife: 0.6,
+    }))
+  );
+
+  // Shared geometries for cut planks & sawdust chips
+  const geometries = useMemo(() => {
+    const plank = new THREE.BoxGeometry(1.18, 0.16, 0.34);
+    const chip = new THREE.BoxGeometry(0.09, 0.06, 0.09);
+    return { plank, chip };
+  }, []);
 
   const materials = useMemo(() => {
     return {
@@ -59,6 +120,19 @@ export function SawmillBase() {
         roughness: 0.87,
         metalness: 0.0,
         envMapIntensity: 0.22,
+      }),
+      cutPlankMat: new THREE.MeshStandardMaterial({
+        color: '#ffffff',
+        roughness: 0.86,
+        metalness: 0.0,
+        envMapIntensity: 0.22,
+        flatShading: true,
+      }),
+      sawdustMat: new THREE.MeshStandardMaterial({
+        color: '#e6c796',
+        roughness: 0.94,
+        metalness: 0.0,
+        envMapIntensity: 0.18,
       }),
       corrugatedRoof: new THREE.MeshStandardMaterial({
         color: '#5a6670',
@@ -96,6 +170,12 @@ export function SawmillBase() {
         metalness: 0.62,
         envMapIntensity: 0.35,
       }),
+      darkSteel: new THREE.MeshStandardMaterial({
+        color: '#334155',
+        roughness: 0.56,
+        metalness: 0.58,
+        envMapIntensity: 0.3,
+      }),
       rollerSteel: new THREE.MeshStandardMaterial({
         color: '#64748b',
         roughness: 0.44,
@@ -103,10 +183,16 @@ export function SawmillBase() {
         envMapIntensity: 0.35,
       }),
       sawSteel: new THREE.MeshStandardMaterial({
-        color: '#dbe4ee',
-        roughness: 0.3,
-        metalness: 0.85,
-        envMapIntensity: 0.48,
+        color: '#e2e8f0',
+        roughness: 0.28,
+        metalness: 0.86,
+        envMapIntensity: 0.46,
+      }),
+      binMetal: new THREE.MeshStandardMaterial({
+        color: '#3f5062',
+        roughness: 0.64,
+        metalness: 0.46,
+        envMapIntensity: 0.28,
       }),
       signDark: new THREE.MeshStandardMaterial({
         color: '#1e293b',
@@ -125,26 +211,57 @@ export function SawmillBase() {
   }, []);
 
   useLayoutEffect(() => {
-    const mesh = conveyorLogsRef.current;
-    if (!mesh) return;
-    for (let i = 0; i < MAX_FLYING_LOGS; i++) {
-      mesh.setMatrixAt(i, _zeroMatrix);
-      mesh.setColorAt(i, _color.setHex(0xffffff));
+    const meshes = [
+      conveyorLogsRef.current,
+      cutPlanksRef.current,
+      binFillRef.current,
+      sawdustRef.current,
+    ];
+    for (const mesh of meshes) {
+      if (!mesh) continue;
+      for (let i = 0; i < mesh.count; i++) {
+        mesh.setMatrixAt(i, _zeroMatrix);
+        mesh.setColorAt(i, _color.setHex(0xffffff));
+      }
+      mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      mesh.frustumCulled = false;
     }
-    mesh.instanceMatrix.needsUpdate = true;
-    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-    mesh.frustumCulled = false;
   }, []);
 
   useFrame((state, rawDelta) => {
     const dt = Math.min(rawDelta, 0.05);
 
-    // 1. Animate logs arcing from drop-off pad onto the roller conveyor -> sliding into Sawmill
-    const mesh = conveyorLogsRef.current;
-    let activeOnConveyor = 0;
+    const spawnChips = (wx: number, wy: number, wz: number, count: number, spread: number) => {
+      const pool = sawdustPoolRef.current;
+      let spawned = 0;
+      for (let i = 0; i < MAX_SAWDUST && spawned < count; i++) {
+        const s = pool[i];
+        if (!s.active) {
+          s.active = true;
+          s.x = wx + (Math.random() - 0.5) * spread;
+          s.y = wy + (Math.random() - 0.5) * 0.2;
+          s.z = wz + (Math.random() - 0.5) * spread;
+          s.vx = (Math.random() - 0.5) * 2.4;
+          s.vy = 1.4 + Math.random() * 2.2;
+          s.vz = (Math.random() - 0.5) * 2.4;
+          s.life = 0;
+          s.maxLife = 0.45 + Math.random() * 0.35;
+          spawned++;
+        }
+      }
+    };
 
-    if (mesh) {
-      let visibleCount = 0;
+    // 1. Animate logs arcing onto roller bed -> passing through reciprocating saw -> cut planks -> bin
+    const logMesh = conveyorLogsRef.current;
+    const plankMesh = cutPlanksRef.current;
+    let activeOnConveyor = 0;
+    let cuttingNow = false;
+
+    if (logMesh && plankMesh) {
+      let visibleLogs = 0;
+      let visiblePlanks = 0;
+
       for (let i = 0; i < MAX_FLYING_LOGS; i++) {
         const slot = worldSim.flyingLogs[i];
         if (!slot.active) continue;
@@ -152,7 +269,6 @@ export function SawmillBase() {
         if (slot.phase === 'arc') {
           slot.progress += dt * 2.9;
           if (slot.progress >= 1) {
-            // Landed cleanly on the outer roller bed -> switch to conveyor slide
             slot.phase = 'conveyor';
             slot.progress = 0;
             slot.startX = SAWMILL_CONVEYOR_START[0];
@@ -163,82 +279,236 @@ export function SawmillBase() {
             slot.endZ = SAWMILL_CONVEYOR_END[2];
           } else {
             const t = slot.progress;
-            const arcY = Math.sin(t * Math.PI) * 1.9;
+            const arcY = Math.sin(t * Math.PI) * 1.85;
             const x = slot.startX + (slot.endX - slot.startX) * t;
             const y = slot.startY + (slot.endY - slot.startY) * t + arcY;
             const z = slot.startZ + (slot.endZ - slot.startZ) * t;
 
             const [sx, sy, sz] = LOG_SCALES[slot.species];
             _pos.set(x, y, z);
-            // Smoothly align log horizontally along conveyor X axis (rotY -> 0)
             _euler.set(t * Math.PI * 1.5, slot.rotY * (1 - t), 0);
             _quat.setFromEuler(_euler);
             _scale.set(sx * 0.88, sy * 0.88, sz * 0.88);
             _mat.compose(_pos, _quat, _scale);
 
-            mesh.setMatrixAt(visibleCount, _mat);
-            mesh.setColorAt(visibleCount, LOG_TINTS[slot.species]);
-            visibleCount++;
+            logMesh.setMatrixAt(visibleLogs, _mat);
+            logMesh.setColorAt(visibleLogs, LOG_TINTS[slot.species]);
+            visibleLogs++;
             continue;
           }
         }
 
-        // Phase 'conveyor': slide steadily along rotating rollers through the saw blade into the shed
+        // Phase 'conveyor': whole log before saw, transforms into 2 cut planks after saw, drops into bin!
         activeOnConveyor++;
-        slot.progress += dt * 0.72;
+        slot.progress += dt * 0.68;
+
         if (slot.progress >= 1) {
           slot.active = false;
-          useGameStore.getState().addMoney(SPECIES_CONFIG[slot.species].woodValue);
+          // Award $ scaled by current wood value upgrade level
+          const storeState = useGameStore.getState();
+          storeState.addMoney(getEffectiveWoodValue(slot.species, storeState.valueLevel));
+
+          // Increment visual collection bin fill level (if not currently dumping)
+          if (binPhaseRef.current === 'filling') {
+            const idx = binCountRef.current;
+            if (idx < BIN_MAX_PIECES) {
+              binSpeciesRef.current[idx] = slot.species;
+              binCountRef.current = idx + 1;
+              spawnChips(SAWMILL_CONVEYOR_END[0] - 0.45, 0.9, SAWMILL_CONVEYOR_END[2], 4, 0.6);
+              if (binCountRef.current >= BIN_MAX_PIECES) {
+                binPhaseRef.current = 'hold';
+                binTimerRef.current = 0;
+              }
+            }
+          }
           continue;
         }
 
         const t = slot.progress;
         const x = slot.startX + (slot.endX - slot.startX) * t;
-        // Subtle saw-cut vibration while passing through the spinning circular blade (x ≈ -0.45)
-        const nearBlade = Math.abs(x - -0.45) < 0.75;
-        const vibY = nearBlade ? Math.sin(state.clock.elapsedTime * 55) * 0.025 : 0;
-        const y = slot.startY + vibY;
         const z = slot.startZ;
 
-        // Shrink smoothly at the very end as it enters the sawmill interior
-        const endFade = t > 0.86 ? 1 - (t - 0.86) / 0.14 : 1;
-        const [sx, sy, sz] = LOG_SCALES[slot.species];
-        _pos.set(x, y, z);
-        _euler.set(0, 0, 0);
-        _quat.setFromEuler(_euler);
-        _scale.set(sx * 0.88 * endFade, sy * 0.88 * endFade, sz * 0.88 * endFade);
-        _mat.compose(_pos, _quat, _scale);
+        // Check if log is actively under the reciprocating saw blade
+        if (Math.abs(x - SAW_CUT_WORLD_X) < 0.72) {
+          cuttingNow = true;
+        }
 
-        mesh.setMatrixAt(visibleCount, _mat);
-        mesh.setColorAt(visibleCount, LOG_TINTS[slot.species]);
-        visibleCount++;
+        if (x > SAW_CUT_WORLD_X) {
+          // Whole bark log approaching the saw
+          const [sx, sy, sz] = LOG_SCALES[slot.species];
+          const vib = Math.abs(x - SAW_CUT_WORLD_X) < 0.72 ? Math.sin(state.clock.elapsedTime * 55) * 0.02 : 0;
+          _pos.set(x, slot.startY + vib, z);
+          _euler.set(0, 0, 0);
+          _quat.setFromEuler(_euler);
+          _scale.set(sx * 0.88, sy * 0.88, sz * 0.88);
+          _mat.compose(_pos, _quat, _scale);
+
+          logMesh.setMatrixAt(visibleLogs, _mat);
+          logMesh.setColorAt(visibleLogs, LOG_TINTS[slot.species]);
+          visibleLogs++;
+        } else {
+          // Cut lumber planks exiting the saw & tipping into the collection bin at the end (t > 0.86)
+          const dropT = t > 0.86 ? (t - 0.86) / 0.14 : 0;
+          const dropX = x - dropT * 0.55;
+          const dropY = slot.startY - 0.04 - dropT * dropT * 0.85;
+          const tipZ = dropT * 0.95;
+
+          const tint = PLANK_TINTS[slot.species];
+          for (const zOff of [-0.21, 0.21]) {
+            if (visiblePlanks >= MAX_CUT_PLANKS) break;
+            _pos.set(dropX, dropY, z + zOff);
+            _euler.set(0, 0, tipZ);
+            _quat.setFromEuler(_euler);
+            _scale.set(1, 1, 1);
+            _mat.compose(_pos, _quat, _scale);
+            plankMesh.setMatrixAt(visiblePlanks, _mat);
+            plankMesh.setColorAt(visiblePlanks, tint);
+            visiblePlanks++;
+          }
+        }
       }
 
-      for (let j = visibleCount; j < MAX_FLYING_LOGS; j++) {
-        mesh.setMatrixAt(j, _zeroMatrix);
+      for (let j = visibleLogs; j < MAX_FLYING_LOGS; j++) {
+        logMesh.setMatrixAt(j, _zeroMatrix);
       }
-      mesh.instanceMatrix.needsUpdate = true;
-      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      for (let j = visiblePlanks; j < MAX_CUT_PLANKS; j++) {
+        plankMesh.setMatrixAt(j, _zeroMatrix);
+      }
+      logMesh.instanceMatrix.needsUpdate = true;
+      plankMesh.instanceMatrix.needsUpdate = true;
+      if (logMesh.instanceColor) logMesh.instanceColor.needsUpdate = true;
+      if (plankMesh.instanceColor) plankMesh.instanceColor.needsUpdate = true;
     }
 
-    // 2. Spin circular saw blade & conveyor rollers (faster when processing logs)
-    const processing =
-      activeOnConveyor > 0 ||
-      (worldSim.inDropoffZone && useGameStore.getState().carriedLogs.length > 0);
+    // 2. Realistic Reciprocating Saw Motion (NO 360° spin!) + Sawdust chips
+    const sawSpeed = cuttingNow ? 28.0 : activeOnConveyor > 0 ? 12.0 : 4.2;
+    sawPhaseRef.current += dt * sawSpeed;
 
-    if (sawBladeRef.current) {
-      sawBladeRef.current.rotation.z += dt * (processing ? 22.0 : 8.5);
+    if (sawCarriageRef.current) {
+      // Smooth vertical plunge onto the log when cutting, resting raised when idle
+      const targetY = cuttingNow ? 1.18 : 1.54;
+      sawCarriageRef.current.position.y += (targetY - sawCarriageRef.current.position.y) * Math.min(1, dt * 14);
     }
 
+    if (sawBladeBarRef.current) {
+      // Controlled reciprocating back-and-forth linear stroke along Z + limited angular rock (max ±0.16 rad)
+      const strokeAmp = cuttingNow ? 0.24 : 0.08;
+      const rockAmp = cuttingNow ? 0.14 : 0.04;
+      sawBladeBarRef.current.position.z = Math.sin(sawPhaseRef.current) * strokeAmp;
+      sawBladeBarRef.current.rotation.x = Math.cos(sawPhaseRef.current) * rockAmp;
+    }
+
+    if (cuttingNow) {
+      sawdustCooldownRef.current -= dt;
+      if (sawdustCooldownRef.current <= 0) {
+        sawdustCooldownRef.current = 0.06;
+        spawnChips(SAW_CUT_WORLD_X, 1.38, -2.65, 3, 0.35);
+      }
+    }
+
+    // 3. Spin conveyor rollers
     if (rollersGroupRef.current) {
-      const rollerSpeed = processing ? 9.5 : 2.2;
+      const rollerSpeed =
+        activeOnConveyor > 0 || (worldSim.inDropoffZone && useGameStore.getState().carriedLogs.length > 0)
+          ? 9.0
+          : 2.0;
       const children = rollersGroupRef.current.children;
       for (let i = 0; i < children.length; i++) {
         children[i].rotation.y += dt * rollerSpeed;
       }
     }
 
-    // 3. Subtle pulse on drop-off zone frame when player is inside
+    // 4. Collection Bin Auto-Empty Tilt Animation & Stacked Fill Pile (InstancedMesh)
+    let binTilt = 0;
+    if (binPhaseRef.current === 'hold') {
+      binTimerRef.current += dt;
+      if (binTimerRef.current >= 0.45) {
+        binPhaseRef.current = 'dumping';
+        binTimerRef.current = 0;
+      }
+    } else if (binPhaseRef.current === 'dumping') {
+      binTimerRef.current += dt * 2.2;
+      const t = Math.min(1, binTimerRef.current);
+      // Smooth ease-in-out tilt to ~62 degrees
+      binTilt = (t * t * (3 - 2 * t)) * 1.08;
+      if (t >= 1) {
+        // Dump contents & burst sawdust/chips
+        spawnChips(SAWMILL_CONVEYOR_END[0] - 1.1, 0.85, SAWMILL_CONVEYOR_END[2], 14, 0.9);
+        binCountRef.current = 0;
+        binPhaseRef.current = 'returning';
+        binTimerRef.current = 0;
+      }
+    } else if (binPhaseRef.current === 'returning') {
+      binTimerRef.current += dt * 1.8;
+      const t = Math.min(1, binTimerRef.current);
+      binTilt = (1 - t * t * (3 - 2 * t)) * 1.08;
+      if (t >= 1) {
+        binTilt = 0;
+        binPhaseRef.current = 'filling';
+        binTimerRef.current = 0;
+      }
+    }
+
+    if (binPivotRef.current) {
+      binPivotRef.current.rotation.z = binTilt;
+    }
+
+    // Update visible stacked lumber pieces inside the collection bin
+    const fillMesh = binFillRef.current;
+    if (fillMesh) {
+      const count = binCountRef.current;
+      for (let i = 0; i < BIN_MAX_PIECES; i++) {
+        if (i < count) {
+          const layer = Math.floor(i / 2);
+          const side = i % 2 === 0 ? -0.32 : 0.32;
+          const jitterYaw = ((i * 37) % 10 - 5) * 0.025;
+          _pos.set(0, 0.22 + layer * 0.175, side);
+          _euler.set(0, jitterYaw, 0);
+          _quat.setFromEuler(_euler);
+          _scale.set(0.92, 0.95, 0.95);
+          _mat.compose(_pos, _quat, _scale);
+          fillMesh.setMatrixAt(i, _mat);
+          fillMesh.setColorAt(i, PLANK_TINTS[binSpeciesRef.current[i]]);
+        } else {
+          fillMesh.setMatrixAt(i, _zeroMatrix);
+        }
+      }
+      fillMesh.instanceMatrix.needsUpdate = true;
+      if (fillMesh.instanceColor) fillMesh.instanceColor.needsUpdate = true;
+    }
+
+    // 5. Update Sawdust / Wood Chip Particles (InstancedMesh)
+    const dustMesh = sawdustRef.current;
+    if (dustMesh) {
+      const pool = sawdustPoolRef.current;
+      let vis = 0;
+      for (let i = 0; i < MAX_SAWDUST; i++) {
+        const s = pool[i];
+        if (!s.active) continue;
+        s.life += dt;
+        if (s.life >= s.maxLife) {
+          s.active = false;
+          continue;
+        }
+        s.vy -= 9.5 * dt;
+        s.x += s.vx * dt;
+        s.y += s.vy * dt;
+        s.z += s.vz * dt;
+        const fade = 1 - s.life / s.maxLife;
+        _pos.set(s.x, s.y, s.z);
+        _euler.set(s.life * 8, s.life * 6, 0);
+        _quat.setFromEuler(_euler);
+        _scale.setScalar(fade);
+        _mat.compose(_pos, _quat, _scale);
+        dustMesh.setMatrixAt(vis++, _mat);
+      }
+      for (let j = vis; j < MAX_SAWDUST; j++) {
+        dustMesh.setMatrixAt(j, _zeroMatrix);
+      }
+      dustMesh.instanceMatrix.needsUpdate = true;
+    }
+
+    // 6. Subtle pulse on drop-off zone frame when player is inside
     const pulse = worldSim.inDropoffZone
       ? 0.25 + Math.sin(state.clock.elapsedTime * 8) * 0.15
       : 0;
@@ -259,7 +529,7 @@ export function SawmillBase() {
         />
       </mesh>
 
-      {/* Animated Logs InstancedMesh (Arc from drop-off -> Conveyor -> Sawmill interior) */}
+      {/* Animated Whole Logs on Arc/Conveyor (InstancedMesh) */}
       <instancedMesh
         ref={conveyorLogsRef}
         args={[assets.logGeometry, assets.stumpAndLogMaterial, MAX_FLYING_LOGS]}
@@ -267,28 +537,38 @@ export function SawmillBase() {
         receiveShadow
       />
 
+      {/* Animated Cut Lumber Planks exiting the Saw into the Collection Bin (InstancedMesh) */}
+      <instancedMesh
+        ref={cutPlanksRef}
+        args={[geometries.plank, materials.cutPlankMat, MAX_CUT_PLANKS]}
+        castShadow
+        receiveShadow
+      />
+
+      {/* Sawdust / Wood Chip Particles (InstancedMesh) */}
+      <instancedMesh
+        ref={sawdustRef}
+        args={[geometries.chip, materials.sawdustMat, MAX_SAWDUST]}
+      />
+
       {/* ================================================================
           1. SEGHERIA / CAPANNONE IN LEGNO E LAMIERA
          ================================================================ */}
       <group position={[-4.5, 0, -4.0]}>
-        {/* Concrete foundation slab */}
         <mesh position={[0, 0.14, 0]} receiveShadow castShadow material={materials.concrete}>
           <boxGeometry args={[10.4, 0.28, 7.2]} />
         </mesh>
 
-        {/* Back & side wooden plank walls */}
         <mesh position={[0, 2.25, -3.25]} castShadow receiveShadow material={materials.plankWood}>
           <boxGeometry args={[9.6, 4.0, 0.3]} />
         </mesh>
         <mesh position={[-4.65, 2.25, 0]} castShadow receiveShadow material={materials.plankWood}>
           <boxGeometry args={[0.3, 4.0, 6.4]} />
         </mesh>
-        {/* Partial right wall leaving wide clean intake opening for the conveyor */}
         <mesh position={[4.65, 2.25, -1.75]} castShadow receiveShadow material={materials.plankWood}>
           <boxGeometry args={[0.3, 4.0, 2.9]} />
         </mesh>
 
-        {/* Structural timber pillars */}
         {[
           [-4.65, -3.25],
           [0, -3.25],
@@ -308,12 +588,10 @@ export function SawmillBase() {
           </mesh>
         ))}
 
-        {/* Horizontal roof tie beam */}
         <mesh position={[0, 4.25, 3.25]} castShadow receiveShadow material={materials.darkTimber}>
           <boxGeometry args={[9.8, 0.34, 0.34]} />
         </mesh>
 
-        {/* Pitched corrugated metal roof */}
         <mesh
           position={[0, 5.15, -1.85]}
           rotation={[0.36, 0, 0]}
@@ -336,12 +614,10 @@ export function SawmillBase() {
           <boxGeometry args={[11.25, 0.22, 0.35]} />
         </mesh>
 
-        {/* Exhaust chimney */}
         <mesh position={[-3.2, 6.2, -1.8]} castShadow material={materials.steel}>
           <cylinderGeometry args={[0.32, 0.38, 3.2, 10]} />
         </mesh>
 
-        {/* Sawmill Signboard on front fascia */}
         <mesh position={[0, 4.45, 3.48]} castShadow material={materials.signDark}>
           <boxGeometry args={[4.8, 0.82, 0.14]} />
         </mesh>
@@ -356,28 +632,29 @@ export function SawmillBase() {
           SEGHERIA CENTRALE
         </Text>
 
-        {/* Clean Open-Top Roller Conveyor & Circular Saw Intake Bench */}
+        {/* ============================================================
+            ROLLER CONVEYOR + RECIPROCATING SAW + COLLECTION BIN
+           ============================================================ */}
         <group position={[5.6, 0.28, 1.35]}>
-          {/* Steel side guide rails (open center so rollers & logs are crisp and visible) */}
-          <mesh position={[0.25, 0.78, -0.72]} castShadow receiveShadow material={materials.steel}>
-            <boxGeometry args={[5.5, 0.18, 0.12]} />
+          {/* Steel side rails */}
+          <mesh position={[0.45, 0.78, -0.72]} castShadow receiveShadow material={materials.steel}>
+            <boxGeometry args={[5.1, 0.18, 0.12]} />
           </mesh>
-          <mesh position={[0.25, 0.78, 0.72]} castShadow receiveShadow material={materials.steel}>
-            <boxGeometry args={[5.5, 0.18, 0.12]} />
+          <mesh position={[0.45, 0.78, 0.72]} castShadow receiveShadow material={materials.steel}>
+            <boxGeometry args={[5.1, 0.18, 0.12]} />
           </mesh>
-          {/* Under-bed support frame */}
-          <mesh position={[0.25, 0.62, 0]} receiveShadow material={materials.signDark}>
-            <boxGeometry args={[5.3, 0.12, 1.28]} />
+          <mesh position={[0.45, 0.62, 0]} receiveShadow material={materials.signDark}>
+            <boxGeometry args={[4.95, 0.12, 1.28]} />
           </mesh>
 
-          {/* Sturdy steel legs */}
+          {/* Support legs */}
           {[
-            [-2.2, -0.66],
-            [-2.2, 0.66],
-            [0.25, -0.66],
-            [0.25, 0.66],
-            [2.7, -0.66],
-            [2.7, 0.66],
+            [-1.9, -0.66],
+            [-1.9, 0.66],
+            [0.45, -0.66],
+            [0.45, 0.66],
+            [2.75, -0.66],
+            [2.75, 0.66],
           ].map(([lx, lz], i) => (
             <mesh key={i} position={[lx, 0.35, lz]} castShadow material={materials.steel}>
               <boxGeometry args={[0.14, 0.7, 0.14]} />
@@ -399,24 +676,108 @@ export function SawmillBase() {
             ))}
           </group>
 
-          {/* Clean open circular saw blade rising smoothly through roller slot (no blocky orange box!) */}
-          <mesh
-            ref={sawBladeRef}
-            position={[-1.55, 1.12, 0]}
-            rotation={[Math.PI / 2, 0, 0]}
-            castShadow
-            material={materials.sawSteel}
-          >
-            <cylinderGeometry args={[0.56, 0.56, 0.035, 24]} />
-          </mesh>
-          {/* Compact steel axle hub & under-guard */}
-          <mesh
-            position={[-1.55, 1.12, 0]}
-            rotation={[Math.PI / 2, 0, 0]}
-            material={materials.steel}
-          >
-            <cylinderGeometry args={[0.12, 0.12, 0.1, 12]} />
-          </mesh>
+          {/* Reciprocating Cross-Cut Saw Portal Frame (at local x = -0.35, world x = 0.75) */}
+          <group position={[-0.35, 0, 0]}>
+            {/* Portal upright guide columns */}
+            <mesh position={[0, 1.25, -0.86]} castShadow material={materials.darkSteel}>
+              <boxGeometry args={[0.2, 2.25, 0.18]} />
+            </mesh>
+            <mesh position={[0, 1.25, 0.86]} castShadow material={materials.darkSteel}>
+              <boxGeometry args={[0.2, 2.25, 0.18]} />
+            </mesh>
+            {/* Top crossbeam */}
+            <mesh position={[0, 2.34, 0]} castShadow material={materials.steel}>
+              <boxGeometry args={[0.26, 0.2, 1.94]} />
+            </mesh>
+
+            {/* Vertical plunging saw carriage */}
+            <group ref={sawCarriageRef} position={[0, 1.54, 0]}>
+              {/* Guide slider collars */}
+              <mesh position={[0, 0.18, -0.84]} material={materials.hazardOrange}>
+                <boxGeometry args={[0.24, 0.22, 0.22]} />
+              </mesh>
+              <mesh position={[0, 0.18, 0.84]} material={materials.hazardOrange}>
+                <boxGeometry args={[0.24, 0.22, 0.22]} />
+              </mesh>
+
+              {/* Reciprocating toothed saw bar (moves back & forth + rocks, NEVER 360°!) */}
+              <group ref={sawBladeBarRef}>
+                {/* Upper steel spine & slim safety guard */}
+                <mesh position={[0, 0.14, 0]} castShadow material={materials.darkSteel}>
+                  <boxGeometry args={[0.1, 0.14, 1.52]} />
+                </mesh>
+                {/* Main metallic saw blade plate */}
+                <mesh position={[0, 0, 0]} castShadow material={materials.sawSteel}>
+                  <boxGeometry args={[0.035, 0.22, 1.44]} />
+                </mesh>
+                {/* Central arbor bolt */}
+                <mesh position={[0, 0.04, 0]} rotation={[0, 0, Math.PI / 2]} material={materials.steel}>
+                  <cylinderGeometry args={[0.065, 0.065, 0.14, 10]} />
+                </mesh>
+                {/* Visible cutting teeth along lower blade edge */}
+                {[-0.6, -0.43, -0.26, -0.09, 0.09, 0.26, 0.43, 0.6].map((tz, ti) => (
+                  <mesh
+                    key={ti}
+                    position={[0, -0.135, tz]}
+                    rotation={[Math.PI / 4, 0, 0]}
+                    material={materials.sawSteel}
+                  >
+                    <boxGeometry args={[0.032, 0.085, 0.085]} />
+                  </mesh>
+                ))}
+              </group>
+            </group>
+          </group>
+
+          {/* ============================================================
+              COLLECTION BIN / CASSONE DI RACCOLTA AT END OF CONVEYOR
+              (Fills visibly up to 10 cut pieces, then tilts & auto-empties!)
+             ============================================================ */}
+          <group position={[-2.95, 0, 0]}>
+            {/* Stationary steel cradle legs */}
+            <mesh position={[0, 0.22, -0.82]} castShadow material={materials.darkSteel}>
+              <boxGeometry args={[0.22, 0.44, 0.14]} />
+            </mesh>
+            <mesh position={[0, 0.22, 0.82]} castShadow material={materials.darkSteel}>
+              <boxGeometry args={[0.22, 0.44, 0.14]} />
+            </mesh>
+
+            {/* Pivoting Bin Hopper */}
+            <group ref={binPivotRef} position={[0, 0.12, 0]}>
+              {/* Bin floor */}
+              <mesh position={[0, 0.08, 0]} castShadow receiveShadow material={materials.binMetal}>
+                <boxGeometry args={[1.45, 0.12, 1.48]} />
+              </mesh>
+              {/* Front, back, left, right reinforced hopper walls */}
+              <mesh position={[-0.68, 0.56, 0]} castShadow receiveShadow material={materials.binMetal}>
+                <boxGeometry args={[0.1, 0.92, 1.48]} />
+              </mesh>
+              <mesh position={[0.68, 0.42, 0]} castShadow receiveShadow material={materials.binMetal}>
+                <boxGeometry args={[0.1, 0.64, 1.48]} />
+              </mesh>
+              <mesh position={[0, 0.56, -0.7]} castShadow receiveShadow material={materials.binMetal}>
+                <boxGeometry args={[1.45, 0.92, 0.1]} />
+              </mesh>
+              <mesh position={[0, 0.56, 0.7]} castShadow receiveShadow material={materials.binMetal}>
+                <boxGeometry args={[1.45, 0.92, 0.1]} />
+              </mesh>
+              {/* High-visibility yellow top rim trim */}
+              <mesh position={[0, 1.03, -0.7]} material={materials.hazardOrange}>
+                <boxGeometry args={[1.5, 0.06, 0.13]} />
+              </mesh>
+              <mesh position={[0, 1.03, 0.7]} material={materials.hazardOrange}>
+                <boxGeometry args={[1.5, 0.06, 0.13]} />
+              </mesh>
+
+              {/* Stacked Cut Lumber Pieces accumulating inside the bin (InstancedMesh) */}
+              <instancedMesh
+                ref={binFillRef}
+                args={[geometries.plank, materials.cutPlankMat, BIN_MAX_PIECES]}
+                castShadow
+                receiveShadow
+              />
+            </group>
+          </group>
         </group>
       </group>
 
@@ -538,10 +899,16 @@ export function SawmillBase() {
       </group>
 
       {/* ================================================================
-          4. CHIOSCO UPGRADE (CURATO CON INSEGNA CENTRATA & SCAFFALE ATTREZZI)
+          4. CHIOSCO UPGRADE (INSEGNA CENTRATA & DETTAGLI CURATI — CLICCABILE)
          ================================================================ */}
-      <group position={[8.4, 0, -5.2]} rotation={[0, -0.58, 0]}>
-        {/* Wooden deck platform + front step */}
+      <group
+        position={[8.4, 0, -5.2]}
+        rotation={[0, -0.58, 0]}
+        onClick={(e) => {
+          e.stopPropagation();
+          useGameStore.getState().setUpgradeModalOpen(true);
+        }}
+      >
         <mesh position={[0, 0.14, 0]} castShadow receiveShadow material={materials.plankWood}>
           <boxGeometry args={[4.6, 0.28, 3.8]} />
         </mesh>
@@ -549,7 +916,6 @@ export function SawmillBase() {
           <boxGeometry args={[3.6, 0.14, 0.45]} />
         </mesh>
 
-        {/* Front counter with timber trim */}
         <mesh position={[0, 0.78, 1.35]} castShadow receiveShadow material={materials.plankWood}>
           <boxGeometry args={[4.0, 1.0, 0.65]} />
         </mesh>
@@ -557,7 +923,6 @@ export function SawmillBase() {
           <boxGeometry args={[4.28, 0.12, 0.88]} />
         </mesh>
 
-        {/* Back wall + side half-walls */}
         <mesh position={[0, 1.78, -1.55]} castShadow receiveShadow material={materials.plankWood}>
           <boxGeometry args={[4.1, 3.05, 0.24]} />
         </mesh>
@@ -568,20 +933,20 @@ export function SawmillBase() {
           <boxGeometry args={[0.18, 1.25, 2.9]} />
         </mesh>
 
-        {/* Rear tool shelf with stacked mini planks & display log */}
+        {/* Rear tool shelf with stacked mini planks & toolbox */}
         <mesh position={[0, 1.45, -1.2]} castShadow material={materials.darkTimber}>
           <boxGeometry args={[3.4, 0.1, 0.5]} />
         </mesh>
         <mesh position={[0, 2.15, -1.2]} castShadow material={materials.darkTimber}>
           <boxGeometry args={[3.4, 0.1, 0.5]} />
         </mesh>
-        {/* Stacked planks on lower shelf */}
         <mesh position={[-0.95, 1.6, -1.2]} castShadow material={materials.lightWood}>
           <boxGeometry args={[1.1, 0.18, 0.36]} />
         </mesh>
         <mesh position={[0.85, 1.62, -1.2]} castShadow material={materials.steel}>
           <boxGeometry args={[0.85, 0.22, 0.32]} />
         </mesh>
+
         {/* Display axe resting on counter */}
         <group position={[1.15, 1.42, 1.38]} rotation={[0, 0.45, Math.PI / 2]}>
           <mesh castShadow material={materials.darkTimber}>
@@ -592,7 +957,6 @@ export function SawmillBase() {
           </mesh>
         </group>
 
-        {/* Corner timber posts + top fascia beams */}
         {[
           [-2.0, -1.55],
           [2.0, -1.55],
@@ -607,7 +971,6 @@ export function SawmillBase() {
           <boxGeometry args={[4.3, 0.22, 0.22]} />
         </mesh>
 
-        {/* Clean backward-sloped corrugated awning roof (high in front so signboard is 100% clear) */}
         <mesh
           position={[0, 3.48, 0.05]}
           rotation={[-0.16, 0, 0]}
@@ -617,12 +980,10 @@ export function SawmillBase() {
         >
           <boxGeometry args={[5.0, 0.16, 4.5]} />
         </mesh>
-        {/* Front roof trim fascia */}
         <mesh position={[0, 3.74, 2.24]} castShadow material={materials.darkTimber}>
           <boxGeometry args={[5.05, 0.22, 0.14]} />
         </mesh>
 
-        {/* Warm hanging lantern under the front beam */}
         <mesh position={[-1.4, 3.12, 1.55]} material={materials.steel}>
           <cylinderGeometry args={[0.025, 0.025, 0.35, 6]} />
         </mesh>
@@ -630,7 +991,7 @@ export function SawmillBase() {
           <boxGeometry args={[0.22, 0.26, 0.22]} />
         </mesh>
 
-        {/* Fully visible, centered UPGRADE signboard mounted cleanly above the front fascia */}
+        {/* Fully visible, centered UPGRADE signboard above the front fascia */}
         <group position={[0, 4.18, 2.26]}>
           <mesh castShadow material={materials.darkTimber}>
             <boxGeometry args={[3.35, 0.88, 0.16]} />

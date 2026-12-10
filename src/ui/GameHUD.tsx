@@ -7,27 +7,43 @@ import {
   Coins,
   Gauge,
   Settings,
+  Sparkles,
   Trees,
 } from 'lucide-react';
 import { SPECIES_CONFIG } from '../config/constants';
+import {
+  getEffectiveWoodValue,
+  getNextUpgradeCost,
+  getToolSpec,
+  type UpgradeKey,
+} from '../config/upgrades';
 import { useGameStore } from '../store/gameStore';
 
 function formatItalianInt(n: number): string {
   return n.toLocaleString('it-IT');
 }
 
+const UPGRADE_KEYS: readonly UpgradeKey[] = ['carry', 'tool', 'speed', 'value'];
+
 export function GameHUD() {
   const money = useGameStore((s) => s.money);
   const carriedCount = useGameStore((s) => s.carriedLogs.length);
   const shoulderCapacity = useGameStore((s) => s.shoulderCapacity);
+  const carryLevel = useGameStore((s) => s.carryLevel);
+  const toolTier = useGameStore((s) => s.toolTier);
+  const unlockedToolTier = useGameStore((s) => s.unlockedToolTier);
+  const speedLevel = useGameStore((s) => s.speedLevel);
+  const valueLevel = useGameStore((s) => s.valueLevel);
   const felledCount = useGameStore((s) => s.felledCount);
   const totalTrees = useGameStore((s) => s.totalTrees);
   const fps = useGameStore((s) => s.fps);
   const cameraMode = useGameStore((s) => s.cameraMode);
   const pointerLocked = useGameStore((s) => s.pointerLocked);
   const targetTree = useGameStore((s) => s.targetTree);
+  const nearUpgradeKiosk = useGameStore((s) => s.nearUpgradeKiosk);
   const lastEarned = useGameStore((s) => s.lastEarned);
   const setSettingsOpen = useGameStore((s) => s.setSettingsOpen);
+  const setUpgradeModalOpen = useGameStore((s) => s.setUpgradeModalOpen);
 
   const [earnToast, setEarnToast] = useState<number | null>(null);
 
@@ -41,18 +57,26 @@ export function GameHUD() {
   const percent = totalTrees > 0 ? (felledCount / totalTrees) * 100 : 0;
   const isFull = carriedCount >= shoulderCapacity;
   const inChopRange = targetTree !== null;
+  const currentTool = getToolSpec(toolTier);
+
+  const levels = { carryLevel, toolTier: unlockedToolTier, speedLevel, valueLevel };
+  const hasAffordableUpgrade = UPGRADE_KEYS.some((k) => {
+    const c = getNextUpgradeCost(k, levels);
+    return c !== null && money >= c;
+  });
 
   const targetCfg = targetTree ? SPECIES_CONFIG[targetTree.species] : null;
   const targetHpPct =
     targetTree && targetTree.maxHp > 0 ? Math.max(0, (targetTree.hp / targetTree.maxHp) * 100) : 0;
+  const targetValue = targetTree ? getEffectiveWoodValue(targetTree.species, valueLevel) : 0;
 
   return (
     <div className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between p-4">
-      {/* Top Area: Left stats | Center Global Progress + Top Banners | Right FPS & Graphics */}
+      {/* Top Area: Left stats | Center Global Progress + Top Banners | Right Controls */}
       <div className="flex flex-col items-center gap-2.5">
         <div className="flex w-full items-start justify-between gap-4">
-          {/* Left: Money & Shoulder Capacity */}
-          <div className="pointer-events-auto flex items-center gap-2.5">
+          {/* Left: Money, Shoulder Capacity & Upgrade Button */}
+          <div className="pointer-events-auto flex flex-wrap items-center gap-2">
             <div className="relative flex items-center gap-2 rounded-xl border border-white/15 bg-slate-950/75 px-3.5 py-2 shadow-lg backdrop-blur-md">
               <Coins className="h-4 w-4 text-amber-400" />
               <span className="text-xs font-medium uppercase tracking-wider text-slate-400">
@@ -87,6 +111,26 @@ export function GameHUD() {
                 {carriedCount} / {shoulderCapacity}
               </span>
             </div>
+
+            <button
+              type="button"
+              onClick={() => setUpgradeModalOpen(true)}
+              className={`relative flex cursor-pointer items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-bold shadow-lg backdrop-blur-md transition active:scale-[0.98] ${
+                hasAffordableUpgrade
+                  ? 'border-emerald-400/70 bg-emerald-950/85 text-emerald-200 hover:bg-emerald-900/90'
+                  : 'border-white/15 bg-slate-950/80 text-white hover:border-emerald-400/40 hover:bg-slate-900/90'
+              }`}
+              title="Apri Potenziamenti (U)"
+            >
+              <Sparkles className="h-4 w-4 text-emerald-400" />
+              <span>Upgrade</span>
+              <kbd className="rounded bg-slate-800/90 px-1.5 py-0.5 font-mono text-[10px] text-slate-300">
+                U
+              </kbd>
+              {hasAffordableUpgrade && (
+                <span className="absolute -top-1 -right-1 h-2.5 w-2.5 rounded-full bg-emerald-400 ring-2 ring-slate-950" />
+              )}
+            </button>
           </div>
 
           {/* Center: Viral Global Forest Deforestation Progress Bar */}
@@ -113,8 +157,8 @@ export function GameHUD() {
           </div>
 
           {/* Right: Camera Mode, Live FPS & PC Graphics Settings */}
-          <div className="pointer-events-auto flex items-center gap-2.5">
-            <div className="hidden items-center gap-1.5 rounded-xl border border-white/15 bg-slate-950/75 px-3 py-2 text-xs font-semibold text-slate-200 shadow-lg backdrop-blur-md lg:flex">
+          <div className="pointer-events-auto flex items-center gap-2">
+            <div className="hidden items-center gap-1.5 rounded-xl border border-white/15 bg-slate-950/75 px-3 py-2 text-xs font-semibold text-slate-200 shadow-lg backdrop-blur-md xl:flex">
               <Camera className="h-3.5 w-3.5 text-emerald-400" />
               <span>{cameraMode === 'third' ? '3ª Persona' : '1ª Persona'}</span>
               <kbd className="ml-1 rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-slate-300">
@@ -145,11 +189,21 @@ export function GameHUD() {
           </div>
         </div>
 
-        {/* Non-intrusive top status banners (below progress bar, never blocking screen center) */}
+        {/* Non-intrusive top status banners */}
         {isFull && (
           <div className="flex items-center gap-2 rounded-xl border border-amber-400/60 bg-amber-950/90 px-4 py-1.5 text-xs font-bold text-amber-200 shadow-xl backdrop-blur-md sm:text-sm">
             <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400" />
             <span>Spalle piene! Torna alla Piazzola Scarico Legna</span>
+          </div>
+        )}
+
+        {nearUpgradeKiosk && (
+          <div className="flex items-center gap-2 rounded-xl border border-emerald-400/50 bg-emerald-950/85 px-4 py-1.5 text-xs font-semibold text-emerald-200 shadow-lg backdrop-blur-md">
+            <Sparkles className="h-3.5 w-3.5 text-emerald-400" />
+            <span>
+              Chiosco Upgrade — Premi <span className="font-mono font-bold text-white">E</span> o{' '}
+              <span className="font-mono font-bold text-white">U</span> per potenziare
+            </span>
           </div>
         )}
 
@@ -161,7 +215,7 @@ export function GameHUD() {
         )}
       </div>
 
-      {/* Screen Center: ONLY the minimalist crosshair (changes color & scale in chop range) */}
+      {/* Screen Center: ONLY the minimalist crosshair */}
       <div className="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2">
         <div
           className={`relative transition-transform duration-150 ${
@@ -202,25 +256,34 @@ export function GameHUD() {
         </div>
       </div>
 
-      {/* Bottom Row: Left Controls Legend | Right Compact Target Tree Widget */}
+      {/* Bottom Row: Left Controls Legend + Active Tool | Right Compact Target Tree Widget */}
       <div className="flex items-end justify-between gap-4">
-        <div className="rounded-xl border border-white/10 bg-slate-950/70 px-3.5 py-2 text-xs text-slate-300 backdrop-blur-md">
-          <span className="font-semibold text-emerald-400">WASD</span> Muovi
-          <span className="mx-1.5 text-slate-600">|</span>
-          <span className="font-semibold text-white">Shift</span> Corri
-          <span className="mx-1.5 text-slate-600">|</span>
-          <span className="font-semibold text-white">Spazio</span> Salta
-          <span className="mx-1.5 text-slate-600">|</span>
-          <span className="font-semibold text-amber-300">Click Sx / F</span> Taglia
-          <span className="mx-1.5 text-slate-600">|</span>
-          <span className="font-semibold text-white">Click Dx / Q-E</span> Ruota Camera
-          <span className="mx-1.5 text-slate-600">|</span>
-          <span className="font-semibold text-white">E</span> Raccogli
-          <span className="mx-1.5 text-slate-600">|</span>
-          <span className="font-semibold text-sky-300">V</span> 1ª/3ª Persona
+        <div className="flex flex-col gap-1.5">
+          <div className="inline-flex w-fit items-center gap-2 rounded-lg border border-white/10 bg-slate-950/70 px-3 py-1 text-xs text-slate-200 backdrop-blur-md">
+            <Axe className="h-3.5 w-3.5 text-amber-400" />
+            <span className="font-semibold text-white">{currentTool.name}</span>
+            <span className="text-slate-500">•</span>
+            <span className="font-mono text-[11px] text-emerald-300">
+              {currentTool.damage} dmg
+            </span>
+          </div>
+
+          <div className="rounded-xl border border-white/10 bg-slate-950/70 px-3.5 py-2 text-xs text-slate-300 backdrop-blur-md">
+            <span className="font-semibold text-emerald-400">WASD</span> Muovi
+            <span className="mx-1.5 text-slate-600">|</span>
+            <span className="font-semibold text-white">Shift</span> Corri
+            <span className="mx-1.5 text-slate-600">|</span>
+            <span className="font-semibold text-amber-300">Click Sx / F</span> Taglia
+            <span className="mx-1.5 text-slate-600">|</span>
+            <span className="font-semibold text-white">Click Dx / Q-E</span> Camera
+            <span className="mx-1.5 text-slate-600">|</span>
+            <span className="font-semibold text-emerald-300">U</span> Upgrade
+            <span className="mx-1.5 text-slate-600">|</span>
+            <span className="font-semibold text-sky-300">V</span> 1ª/3ª Persona
+          </div>
         </div>
 
-        {/* Bottom-Right Compact Target Tree Widget (keeps center viewport completely clean) */}
+        {/* Bottom-Right Compact Target Tree Widget */}
         {targetTree && targetCfg && (
           <div className="w-60 shrink-0 rounded-xl border border-emerald-400/30 bg-slate-950/85 px-3.5 py-2.5 shadow-2xl backdrop-blur-md">
             <div className="mb-1.5 flex items-center justify-between text-xs">
@@ -241,7 +304,7 @@ export function GameHUD() {
             <div className="mt-1.5 flex items-center justify-between text-[11px] text-slate-400">
               <span>[Click Sx / F] Taglia</span>
               <span className="font-mono font-semibold text-amber-300">
-                ${targetCfg.woodValue}/tronco
+                ${targetValue}/tronco
               </span>
             </div>
           </div>

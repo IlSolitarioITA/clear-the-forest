@@ -1,0 +1,428 @@
+import { useEffect, useState } from 'react';
+import {
+  Axe,
+  Backpack,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  Coins,
+  Cpu,
+  Footprints,
+  Lock,
+  Sparkles,
+  TrendingUp,
+  Wrench,
+  X,
+  Zap,
+} from 'lucide-react';
+import {
+  CARRY_CAPACITY_LEVELS,
+  getNextUpgradeCost,
+  getSpeedMultiplier,
+  getWoodValueMultiplier,
+  MAX_CARRY_LEVEL,
+  MAX_SPEED_LEVEL,
+  MAX_VALUE_LEVEL,
+  TOOL_TIERS,
+  type UpgradeKey,
+} from '../config/upgrades';
+import { useGameStore } from '../store/gameStore';
+import { ShowroomPreview3D, type ShowroomModelId } from './ShowroomPreview3D';
+
+function formatIt(n: number): string {
+  return n.toLocaleString('it-IT');
+}
+
+interface CarouselEntry {
+  id: ShowroomModelId;
+  kind: 'tool' | 'machine';
+  tier?: number;
+  title: string;
+  category: string;
+  description: string;
+  stats: Array<{ label: string; value: string }>;
+  cost: number | null;
+}
+
+const CAROUSEL_ENTRIES: readonly CarouselEntry[] = [
+  ...TOOL_TIERS.map((t): CarouselEntry => ({
+    id: `tool-${t.tier}` as ShowroomModelId,
+    kind: 'tool',
+    tier: t.tier,
+    title: t.name,
+    category: t.isChainsaw ? `Motosega • Tier ${t.tier}` : `Ascia • Tier ${t.tier}`,
+    description: t.shortDesc,
+    stats: [
+      { label: 'Danno', value: `${t.damage} HP` },
+      { label: 'Cadenza', value: `${(1 / t.cooldown).toFixed(1)}/s` },
+      { label: 'Raggio', value: `${t.range.toFixed(1)} m` },
+    ],
+    cost: t.cost,
+  })),
+  {
+    id: 'machine-harvester',
+    kind: 'machine',
+    title: 'Harvester Forestale X1',
+    category: 'Automazione • Macchina Pesante',
+    description:
+      'Abbattitrice cingolata autonoma con braccio idraulico e testa tagliatrice ad alta coppia (Sprint 3).',
+    stats: [
+      { label: 'Modalità', value: 'Autonoma' },
+      { label: 'Capacità', value: 'Taglio Massivo' },
+      { label: 'Stato', value: 'In Arrivo' },
+    ],
+    cost: null,
+  },
+];
+
+export function UpgradeModal() {
+  const open = useGameStore((s) => s.upgradeModalOpen);
+  const setOpen = useGameStore((s) => s.setUpgradeModalOpen);
+  const money = useGameStore((s) => s.money);
+  const carryLevel = useGameStore((s) => s.carryLevel);
+  const toolTier = useGameStore((s) => s.toolTier);
+  const unlockedToolTier = useGameStore((s) => s.unlockedToolTier);
+  const speedLevel = useGameStore((s) => s.speedLevel);
+  const valueLevel = useGameStore((s) => s.valueLevel);
+  const buyUpgrade = useGameStore((s) => s.buyUpgrade);
+  const equipToolTier = useGameStore((s) => s.equipToolTier);
+
+  const [carouselIdx, setCarouselIdx] = useState(0);
+  const [justBought, setJustBought] = useState<string | null>(null);
+
+  // Sync carousel to currently equipped tool when modal opens
+  useEffect(() => {
+    if (open) {
+      setCarouselIdx(Math.max(0, Math.min(CAROUSEL_ENTRIES.length - 1, toolTier - 1)));
+    }
+  }, [open, toolTier]);
+
+  // ArrowLeft / ArrowRight keyboard navigation inside the showroom
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.code === 'ArrowLeft') {
+        e.preventDefault();
+        setCarouselIdx((i) => (i - 1 + CAROUSEL_ENTRIES.length) % CAROUSEL_ENTRIES.length);
+      } else if (e.code === 'ArrowRight') {
+        e.preventDefault();
+        setCarouselIdx((i) => (i + 1) % CAROUSEL_ENTRIES.length);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open]);
+
+  if (!open) return null;
+
+  const entry = CAROUSEL_ENTRIES[carouselIdx];
+  const levels = { carryLevel, toolTier: unlockedToolTier, speedLevel, valueLevel };
+
+  const flashPurchase = (id: string) => {
+    setJustBought(id);
+    window.setTimeout(() => {
+      setJustBought((prev) => (prev === id ? null : prev));
+    }, 650);
+  };
+
+  const handleBuyCharacterUpgrade = (key: UpgradeKey) => {
+    if (buyUpgrade(key)) {
+      flashPurchase(key);
+    }
+  };
+
+  const handleBuyNextTool = () => {
+    if (buyUpgrade('tool')) {
+      flashPurchase(entry.id);
+    }
+  };
+
+  const characterUpgrades: Array<{
+    key: UpgradeKey;
+    title: string;
+    icon: React.ReactNode;
+    levelLabel: string;
+    effectText: string;
+    cost: number | null;
+  }> = [
+    {
+      key: 'carry',
+      title: 'Capienza Spalle',
+      icon: <Backpack className="h-4 w-4 text-emerald-400" />,
+      levelLabel: `Lv. ${carryLevel + 1}/${MAX_CARRY_LEVEL + 1}`,
+      effectText:
+        carryLevel < MAX_CARRY_LEVEL
+          ? `${CARRY_CAPACITY_LEVELS[carryLevel]} → ${CARRY_CAPACITY_LEVELS[carryLevel + 1]} tronchi`
+          : `${CARRY_CAPACITY_LEVELS[carryLevel]} tronchi (MAX)`,
+      cost: getNextUpgradeCost('carry', levels),
+    },
+    {
+      key: 'speed',
+      title: 'Velocità Passo',
+      icon: <Footprints className="h-4 w-4 text-sky-400" />,
+      levelLabel: `Lv. ${speedLevel}/${MAX_SPEED_LEVEL}`,
+      effectText:
+        speedLevel < MAX_SPEED_LEVEL
+          ? `${Math.round(getSpeedMultiplier(speedLevel) * 100)}% → ${Math.round(getSpeedMultiplier(speedLevel + 1) * 100)}%`
+          : `${Math.round(getSpeedMultiplier(speedLevel) * 100)}% (MAX)`,
+      cost: getNextUpgradeCost('speed', levels),
+    },
+    {
+      key: 'value',
+      title: 'Valore Legno',
+      icon: <TrendingUp className="h-4 w-4 text-lime-400" />,
+      levelLabel: `Lv. ${valueLevel}/${MAX_VALUE_LEVEL}`,
+      effectText:
+        valueLevel < MAX_VALUE_LEVEL
+          ? `${Math.round(getWoodValueMultiplier(valueLevel) * 100)}% → ${Math.round(getWoodValueMultiplier(valueLevel + 1) * 100)}%`
+          : `${Math.round(getWoodValueMultiplier(valueLevel) * 100)}% (MAX)`,
+      cost: getNextUpgradeCost('value', levels),
+    },
+  ];
+
+  const isToolEntry = entry.kind === 'tool' && entry.tier !== undefined;
+  const isOwned = isToolEntry && entry.tier! <= unlockedToolTier;
+  const isEquipped = isToolEntry && entry.tier === toolTier;
+  const isNextUnlockable = isToolEntry && entry.tier === unlockedToolTier + 1;
+  const isFutureLocked = isToolEntry && entry.tier! > unlockedToolTier + 1;
+  const canAffordTool = isNextUnlockable && entry.cost !== null && money >= entry.cost;
+
+  return (
+    <div className="fixed inset-0 z-30 flex items-center justify-center bg-slate-950/75 p-4 backdrop-blur-sm">
+      <div className="flex max-h-[92vh] w-full max-w-4xl flex-col overflow-y-auto rounded-2xl border border-emerald-400/25 bg-slate-900/95 p-5 text-white shadow-2xl sm:p-6">
+        {/* Header */}
+        <div className="mb-4 flex items-center justify-between border-b border-white/10 pb-3.5">
+          <div className="flex items-center gap-2.5">
+            <div className="rounded-xl bg-emerald-500/15 p-2 text-emerald-400 ring-1 ring-emerald-400/30">
+              <Wrench className="h-5 w-5" />
+            </div>
+            <div>
+              <h2 className="text-lg font-bold tracking-tight">Officina &amp; Showroom Upgrade</h2>
+              <p className="text-xs text-slate-400">
+                Ispeziona gli attrezzi in 3D, potenzia l&apos;equipaggiamento e prepara l&apos;automazione
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-3">
+            <div className="flex items-center gap-1.5 rounded-xl border border-amber-400/30 bg-slate-800/90 px-3.5 py-1.5 font-mono text-sm font-bold text-amber-300">
+              <Coins className="h-4 w-4 text-amber-400" />
+              ${formatIt(money)}
+            </div>
+            <button
+              type="button"
+              onClick={() => setOpen(false)}
+              className="cursor-pointer rounded-lg p-1.5 text-slate-400 transition hover:bg-white/10 hover:text-white"
+              aria-label="Chiudi"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </div>
+        </div>
+
+        {/* Top Section: Interactive 3D Carousel Showroom */}
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+          {/* Left 7 cols: 3D Viewport + Carousel Arrows */}
+          <div className="relative lg:col-span-7">
+            <ShowroomPreview3D modelId={entry.id} />
+
+            {/* Left / Right Carousel Arrows */}
+            <button
+              type="button"
+              onClick={() =>
+                setCarouselIdx((i) => (i - 1 + CAROUSEL_ENTRIES.length) % CAROUSEL_ENTRIES.length)
+              }
+              className="absolute top-1/2 left-2.5 -translate-y-1/2 cursor-pointer rounded-full border border-white/15 bg-slate-950/80 p-2 text-white shadow-lg backdrop-blur-sm transition hover:border-emerald-400/60 hover:bg-slate-900 active:scale-95"
+              aria-label="Precedente"
+            >
+              <ChevronLeft className="h-5 w-5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setCarouselIdx((i) => (i + 1) % CAROUSEL_ENTRIES.length)}
+              className="absolute top-1/2 right-2.5 -translate-y-1/2 cursor-pointer rounded-full border border-white/15 bg-slate-950/80 p-2 text-white shadow-lg backdrop-blur-sm transition hover:border-emerald-400/60 hover:bg-slate-900 active:scale-95"
+              aria-label="Successivo"
+            >
+              <ChevronRight className="h-5 w-5" />
+            </button>
+
+            {/* Carousel Dots */}
+            <div className="mt-2.5 flex items-center justify-center gap-1.5">
+              {CAROUSEL_ENTRIES.map((item, idx) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setCarouselIdx(idx)}
+                  className={`h-2 cursor-pointer rounded-full transition-all ${
+                    idx === carouselIdx
+                      ? 'w-7 bg-emerald-400'
+                      : 'w-2 bg-slate-600 hover:bg-slate-400'
+                  }`}
+                  aria-label={item.title}
+                />
+              ))}
+            </div>
+          </div>
+
+          {/* Right 5 cols: Selected Tool/Machine Details & Action */}
+          <div
+            className={`flex flex-col justify-between rounded-xl border p-4 transition lg:col-span-5 ${
+              justBought === entry.id
+                ? 'border-emerald-400 bg-emerald-950/35'
+                : 'border-white/10 bg-slate-800/55'
+            }`}
+          >
+            <div>
+              <div className="mb-2 flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 rounded-md bg-slate-950/80 px-2.5 py-1 text-[11px] font-semibold text-emerald-300 ring-1 ring-white/10">
+                  {entry.kind === 'machine' ? (
+                    <Cpu className="h-3.5 w-3.5 text-amber-400" />
+                  ) : (
+                    <Axe className="h-3.5 w-3.5 text-amber-400" />
+                  )}
+                  {entry.category}
+                </span>
+
+                {isEquipped && (
+                  <span className="rounded-md bg-emerald-500/20 px-2 py-0.5 text-[11px] font-bold text-emerald-300">
+                    Equipaggiato
+                  </span>
+                )}
+              </div>
+
+              <h3 className="text-lg font-extrabold tracking-tight text-white">{entry.title}</h3>
+              <p className="mt-1 text-xs leading-relaxed text-slate-300">{entry.description}</p>
+
+              {/* Spec Badges */}
+              <div className="mt-4 grid grid-cols-3 gap-2">
+                {entry.stats.map((st) => (
+                  <div
+                    key={st.label}
+                    className="rounded-lg border border-white/10 bg-slate-950/70 px-2.5 py-2 text-center"
+                  >
+                    <div className="text-[10px] font-medium uppercase tracking-wider text-slate-400">
+                      {st.label}
+                    </div>
+                    <div className="mt-0.5 font-mono text-xs font-bold text-white">{st.value}</div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Action Button */}
+            <div className="mt-4 pt-3 border-t border-white/10">
+              {entry.kind === 'machine' ? (
+                <div className="flex w-full items-center justify-center gap-2 rounded-xl border border-amber-400/35 bg-amber-500/10 py-2.5 text-xs font-bold text-amber-300">
+                  <Zap className="h-4 w-4" />
+                  Anteprima 3D • Automazione Sprint 3
+                </div>
+              ) : isEquipped ? (
+                <div className="flex w-full items-center justify-center gap-2 rounded-xl border border-emerald-400/35 bg-emerald-500/15 py-2.5 text-xs font-bold text-emerald-300">
+                  <CheckCircle2 className="h-4 w-4" />
+                  In Uso
+                </div>
+              ) : isOwned ? (
+                <button
+                  type="button"
+                  onClick={() => equipToolTier(entry.tier!)}
+                  className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-sky-500 py-2.5 text-xs font-bold text-slate-950 transition hover:bg-sky-400 active:scale-[0.98]"
+                >
+                  <Sparkles className="h-4 w-4" />
+                  Equipaggia {entry.title}
+                </button>
+              ) : isNextUnlockable && entry.cost !== null ? (
+                <button
+                  type="button"
+                  disabled={!canAffordTool}
+                  onClick={handleBuyNextTool}
+                  className={`flex w-full items-center justify-between rounded-xl px-4 py-2.5 text-xs font-bold transition ${
+                    canAffordTool
+                      ? 'cursor-pointer bg-emerald-500 text-slate-950 hover:bg-emerald-400 active:scale-[0.98]'
+                      : 'cursor-not-allowed border border-white/10 bg-slate-900/80 text-slate-500'
+                  }`}
+                >
+                  <span>Acquista &amp; Equipaggia</span>
+                  <span className="font-mono text-sm">${formatIt(entry.cost)}</span>
+                </button>
+              ) : isFutureLocked ? (
+                <div className="flex w-full items-center justify-center gap-2 rounded-xl border border-white/10 bg-slate-950/70 py-2.5 text-xs font-semibold text-slate-400">
+                  <Lock className="h-3.5 w-3.5" />
+                  Sblocca prima il Tier {entry.tier! - 1}
+                </div>
+              ) : null}
+            </div>
+          </div>
+        </div>
+
+        {/* Bottom Section: Character & Economy Upgrades (Spalle, Velocità, Valore Legno) */}
+        <div className="mt-4">
+          <div className="mb-2 flex items-center justify-between">
+            <span className="text-xs font-bold uppercase tracking-wider text-slate-400">
+              Potenziamenti Boscaiolo &amp; Segheria
+            </span>
+            <span className="text-[11px] text-slate-500">
+              Usa <kbd className="rounded bg-slate-800 px-1 font-mono text-slate-300">◀</kbd>{' '}
+              <kbd className="rounded bg-slate-800 px-1 font-mono text-slate-300">▶</kbd> per sfogliare il carosello
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            {characterUpgrades.map((up) => {
+              const cost = up.cost;
+              const canAfford = cost !== null && money >= cost;
+              const flashed = justBought === up.key;
+
+              return (
+                <div
+                  key={up.key}
+                  className={`flex flex-col justify-between rounded-xl border p-3.5 transition ${
+                    flashed
+                      ? 'border-emerald-400 bg-emerald-950/40'
+                      : 'border-white/10 bg-slate-800/55'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <div className="rounded-lg bg-slate-950/80 p-1.5">{up.icon}</div>
+                      <span className="text-xs font-bold text-white">{up.title}</span>
+                    </div>
+                    <span className="rounded bg-slate-950 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-300">
+                      {up.levelLabel}
+                    </span>
+                  </div>
+
+                  <div className="mt-2 rounded-lg bg-slate-950/60 px-2.5 py-1.5 font-mono text-xs font-semibold text-slate-200">
+                    {up.effectText}
+                  </div>
+
+                  <div className="mt-2.5">
+                    {cost === null ? (
+                      <div className="flex w-full items-center justify-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/15 py-1.5 text-[11px] font-bold text-emerald-300">
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        MAX
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={!canAfford}
+                        onClick={() => handleBuyCharacterUpgrade(up.key)}
+                        className={`flex w-full items-center justify-between rounded-lg px-3 py-1.5 text-xs font-bold transition ${
+                          canAfford
+                            ? 'cursor-pointer bg-emerald-500 text-slate-950 hover:bg-emerald-400 active:scale-[0.98]'
+                            : 'cursor-not-allowed border border-white/10 bg-slate-900/70 text-slate-500'
+                        }`}
+                      >
+                        <span>Potenzia</span>
+                        <span className="font-mono">${formatIt(cost)}</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
